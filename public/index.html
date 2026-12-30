@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Find the best Fantasy Premier League squad, captain and transfers, with the reason for every pick.">
+<title>FPL Coach</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <linearGradient id="cloth" x1="0" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#f3f7ff"/><stop offset="1" stop-color="#bccbfb"/></linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#fff1b0"/><stop offset=".45" stop-color="#ffd02e"/><stop offset="1" stop-color="#f0a800"/></linearGradient>
+</svg>
+<header class="wrap top">
+  <a class="brand" href="/">FPL Coach</a>
+  <p id="deadline"></p>
+</header>
+
+<main class="wrap">
+  <h1 id="title">Loading players</h1>
+  <p class="status" id="status" aria-live="polite">Reading the latest FPL data.</p>
+
+  <form class="controls" id="form" hidden>
+    <fieldset class="switch">
+      <legend class="sr">What to find</legend>
+      <label><input type="radio" name="mode" value="best" checked><span>Best squad</span></label>
+      <label><input type="radio" name="mode" value="build"><span>Build my team</span></label>
+      <label><input type="radio" name="mode" value="mine"><span>My team</span></label>
+    </fieldset>
+    <fieldset class="switch">
+      <legend>Plan for</legend>
+      <label><input type="radio" name="weeks" value="1"><span>1 week</span></label>
+      <label><input type="radio" name="weeks" value="3"><span>3 weeks</span></label>
+      <label><input type="radio" name="weeks" value="5" checked><span>5 weeks</span></label>
+    </fieldset>
+    <div class="mine" id="build" hidden>
+      <div class="search">
+        <label for="search">Add a player you want</label>
+        <input id="search" autocomplete="off" spellcheck="false" placeholder="Name or club">
+        <div class="found" id="found" hidden></div>
+      </div>
+      <label>Budget £<input id="budget" type="number" min="70" max="120" step="0.1" value="100"> m</label>
+      <fieldset class="switch">
+        <legend>Look for</legend>
+        <label><input type="radio" name="focus" value="points" checked><span>Most points</span></label>
+        <label><input type="radio" name="focus" value="danger"><span>Most dangerous</span></label>
+        <label><input type="radio" name="focus" value="safe"><span>Safest</span></label>
+      </fieldset>
+      <fieldset class="switch">
+        <legend>20 teams</legend>
+        <label><input type="radio" name="variety" value="little"><span>A bit different</span></label>
+        <label><input type="radio" name="variety" value="lot" checked><span>Very different</span></label>
+        <label><input type="radio" name="variety" value="all"><span>No shared players</span></label>
+      </fieldset>
+      <div class="chips" id="chips"></div>
+      <button class="primary" id="find" type="button">Find 20 teams</button>
+    </div>
+    <div class="mine" id="mine" hidden>
+      <label>Team ID <input id="teamId" inputmode="numeric" autocomplete="off" placeholder="1234567"></label>
+      <label>Free transfers
+        <select id="transfers"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+      </label>
+      <button class="primary">Plan my team</button>
+      <p class="help">On the FPL site, open Points. The number in the address after /entry/ is your team ID.</p>
+    </div>
+  </form>
+
+  <div class="columns">
+  <div class="layout" id="result" hidden>
+    <section aria-label="Lineup">
+      <div class="teams" id="teams" role="group" aria-label="Teams found" hidden></div>
+      <div class="weeks" id="weekTabs" role="group" aria-label="Gameweek" hidden></div>
+      <div class="facts" id="facts"></div>
+      <div class="pitch" id="pitch"></div>
+      <div class="bench" id="bench"></div>
+    </section>
+    <aside>
+      <section id="moves" hidden></section>
+      <section id="chipPlan" hidden></section>
+      <section id="detail" aria-live="polite"></section>
+      <section id="captains"></section>
+    </aside>
+  </div>
+
+  <section class="matches" id="matches" aria-label="Matches" hidden>
+    <div class="matches-head">
+      <h2 id="weekName"></h2>
+      <button type="button" id="weekPrev" aria-label="Previous gameweek">‹</button>
+      <button type="button" id="weekNext" aria-label="Next gameweek">›</button>
+    </div>
+    <div id="matchList" aria-live="polite"></div>
+  </section>
+  </div>
+</main>
+
+<footer class="wrap foot">
+  <p>Predictions are estimates, not promises. Not affiliated with the Premier League.</p>
+  <p>Built by <a href="https://github.com/Haythem0044">Haythem Fridhi</a></p>
+</footer>
+<button class="chat-open primary" id="chatOpen" type="button" aria-expanded="false" aria-controls="chat" hidden>Ask the coach</button>
+<section class="chat" id="chat" role="dialog" aria-label="Ask the coach" hidden>
+  <header><h2>Ask the coach</h2><button type="button" id="chatClose" aria-label="Close the chat">×</button></header>
+  <div class="chat-log" id="chatLog" aria-live="polite">
+    <div class="msg coach"><p>Ask me about a player, your team, a transfer or a chip, in any language. I can also run the app for you.</p></div>
+  </div>
+  <div class="ideas" id="chatIdeas">
+    <button type="button">Who should be my captain?</button>
+    <button type="button">Compare Haaland and Isak</button>
+    <button type="button">Best midfielders under £7m</button>
+  </div>
+  <form id="chatForm">
+    <label class="sr" for="chatInput">Your question</label>
+    <input id="chatInput" maxlength="800" autocomplete="off" placeholder="Your question">
+    <button class="primary" id="chatSend">Send</button>
+  </form>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>

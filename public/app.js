@@ -1,0 +1,544 @@
+import { loadLeague, loadTeam, teamFromUrl } from './js/data.js';
+import { projectAll } from './js/projection.js';
+import { bestLineup, bestSquad, cannotAdd, listTransfers, manySquads, planTotal } from './js/optimizer.js';
+import { startChat } from './js/chat.js';
+import { findPlayer, makeTools } from './js/coach-tools.js';
+import { CHIPS, openChips, planTeam } from './js/planner.js';
+
+const $ = (id) => document.getElementById(id);
+// textContent partout : aucun texte venu de l'API n'est lu comme du HTML
+function el(tag, className = '', ...children) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  e.append(...children.filter((c) => c != null));
+  return e;
+}
+const one = (v) => v.toFixed(1);
+const money = (v) => `£${(v / 10).toFixed(1)}m`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+let league = null;   // joueurs, clubs, matchs
+let myTeam = null;   // équipe chargée avec un Team ID
+let view = null;     // ce qui est affiché
+let plan = {};       // chips choisis : { "bboost-20": 0 } (0 = la meilleure semaine)
+let chosen = [];     // joueurs choisis dans « Build around my picks »
+let run = 0;         // évite qu'un vieux calcul remplace un plus récent
+
+const mode = () => document.querySelector('[name=mode]:checked').value;
+const weekCount = () => Number(document.querySelector('[name=weeks]:checked').value);
+
+function status(text, error = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', error);
+}
+
+const opponent = (g) => `${league.teams[g.opponent].short} (${g.home ? 'H' : 'A'})`;
+const nextMatch = (p) => p.games.filter((g) => g.fixture.week === view.week).map(opponent).join(', ') || 'No match';
+
+// ---------------- Terrain ----------------
+const SHIRT = '<svg viewBox="0 0 66 58" aria-hidden="true"><path d="M22 2 1 13l6 15 7-3v31h38V25l7 3 6-15L44 2c-3 7-19 7-22 0z"/></svg>';
+const LINES = '<svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g vector-effect="non-scaling-stroke"><path vector-effect="non-scaling-stroke" d="M0 0H100V100H0ZM0 50H100M24 0V15H76V0M38 0V6H62V0M24 100V85H76V100M38 100V94H62V100"/><ellipse vector-effect="non-scaling-stroke" cx="50" cy="50" rx="13" ry="9.500"/></g></svg>';
+
+function playerButton(p) {
+  const b = el('button', 'player');
+  b.type = 'button';
+  b.dataset.id = p.id;
+  const shirt = el('span', 'shirt');
+  shirt.innerHTML = SHIRT;
+  shirt.append(el('b', '', one(p.next)));
+  b.append(shirt, el('span', 'name', p.name), el('span', 'match', nextMatch(p)));
+  const role = p === view.lineup.captain ? 'C' : p === view.lineup.vice ? 'V' : null;
+  if (role) b.append(el('span', 'badge', role));
+  if (role === 'C') b.classList.add('captain');
+  if (view.transfers.some((t) => t.in.id === p.id) && view.chip !== 'freehit' && view.week >= view.firstWeek) b.append(el('span', 'badge new', 'New'));
+  if (view.mode === 'build' && chosen.some((c) => c.id === p.id)) b.append(el('span', 'badge new', 'Pick'));
+  if (p.available < 1) b.classList.add('doubt');
+  b.setAttribute('aria-label', `${p.name}, ${one(p.next)} expected points, ${nextMatch(p)}${role === 'C' ? ', captain' : role === 'V' ? ', vice-captain' : ''}`);
+  b.addEventListener('click', () => { showPlayer(p); if (matchMedia('(max-width: 900px)').matches) $('detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+  return b;
+}
+
+function draw() {
+  const { lineup, squad, budget } = view;
+  const extra = { bboost: 'bench included', '3xc': 'captain tripled' }[view.chip] || 'captain doubled';
+  const cost = squad.reduce((s, p) => s + p.cost, 0);
+  const fact = (value, text) => el('span', '', el('b', '', value), text);
+  $('facts').replaceChildren(
+    fact(one(lineup.total), `expected points, ${extra}`), fact(lineup.formation, 'formation'),
+    fact(money(cost), 'squad'), fact(money(budget - cost), 'left'),
+    fact(one(lineup.eleven.reduce((s, p) => s + p.danger, 0)), 'danger'));
+  drawTeams();
+  drawWeeks();
+  drawChipPlan();
+  $('bench').classList.toggle('counts', view.chip === 'bboost');
+  $('pitch').innerHTML = LINES;
+  for (const pos of [1, 2, 3, 4]) $('pitch').append(el('div', 'row', ...lineup.eleven.filter((p) => p.pos === pos).map(playerButton)));
+  $('bench').replaceChildren(...lineup.bench.map(playerButton));
+  drawMoves();
+  const options = [...lineup.eleven].sort((a, b) => b.next - a.next).slice(0, 5);
+  $('captains').replaceChildren(el('h2', '', 'Captain options'), ...options.map((p) => {
+    const b = el('button', 'pick', el('strong', '', p.name), el('span', '', nextMatch(p)), el('b', '', one(p.next * 2)));
+    b.type = 'button';
+    b.addEventListener('click', () => showPlayer(p));
+    return b;
+  }));
+  showPlayer(lineup.captain);
+  $('result').hidden = false;
+}
+
+function drawMoves() {
+  const box = $('moves');
+  box.hidden = view.mode !== 'mine';
+  if (box.hidden) return;
+  const n = view.lasting.length;
+  const list = view.transfers;
+  box.replaceChildren(el('h2', '', list.length ? plural(list.length, 'transfer') : 'Keep your team'));
+  if (!list.length) return box.append(el('p', '', `No transfer gives you more points over ${plural(n, 'gameweek')}. Save it for next week.`));
+  if (view.wait) box.append(el('p', '', `Make them for gameweek ${view.firstWeek}, after the gameweek ${view.firstWeek - 1} deadline.${view.wait === 'freehit' ? ' The Free Hit does not use your transfers.' : ' The Wildcard makes them free.'}`));
+  for (const t of list) {
+    box.append(el('div', 'swap',
+      el('strong', '', `${t.out.name} → ${t.in.name}`), el('span', 'gain', `${t.gain >= 0 ? '+' : '−'}${one(Math.abs(t.gain))}`),
+      el('small', '', reason(t))));
+  }
+  const gain = view.gain;
+  box.append(el('p', '', gain < 1.5 * list.length
+    ? `The gain for your team is small: ${one(gain)} points over ${plural(n, 'gameweek')}. Saving the transfer is a good option too.`
+    : `Your team should score about ${one(gain)} more points over ${plural(n, 'gameweek')}, captain included.`));
+}
+
+// Une semaine = un onglet, avec le chip prévu
+function drawWeeks() {
+  const box = $('weekTabs');
+  box.hidden = view.mode !== 'mine';
+  if (box.hidden) return;
+  box.replaceChildren(...view.views.map((v) => {
+    const b = el('button', '', el('strong', '', `GW${v.week}`), el('b', '', one(v.lineup.total)), el('span', '', v.chip ? CHIPS[v.chip].name : 'No chip'));
+    b.type = 'button';
+    b.setAttribute('aria-pressed', v.week === view.week);
+    if (v.chip) b.classList.add('chip-week');
+    b.addEventListener('click', () => { view = { ...view, ...v }; draw(); });
+    return b;
+  }));
+}
+
+function drawChipPlan() {
+  const box = $('chipPlan');
+  box.hidden = view.mode !== 'mine';
+  if (box.hidden) return;
+  const played = myTeam.used.filter((u) => CHIPS[u.name]).map((u) => `${CHIPS[u.name].name} (gameweek ${u.week})`);
+  box.replaceChildren(el('h2', '', 'Chips'), el('p', '', played.length ? `Already played: ${played.join(', ')}.` : 'No chip played yet.'));
+  const last = view.views.at(-1).week;
+  for (const c of view.advice) {
+    const on = c.planned != null;
+    const when = c.weeks.length === 1 ? `Only in gameweek ${c.weeks[0]}` : `Best in gameweek ${c.best?.week}`;
+    const expires = c.stop <= last ? ` Use it by gameweek ${c.stop} or lose it.` : '';
+    const text = on ? `Planned for gameweek ${c.planned}.` : !c.best ? 'No free gameweek left in this plan.'
+      : c.best.gain == null ? `${CHIPS[c.name].about}` : `${when}: +${one(c.best.gain)} points.`;
+    const b = el('button', on ? 'plain on' : 'plain', on ? 'Remove' : 'Plan it');
+    b.type = 'button';
+    b.disabled = !on && !c.best;
+    b.setAttribute('aria-label', `${on ? 'Remove' : 'Plan'} ${CHIPS[c.name].name}`);
+    b.addEventListener('click', () => { if (on) delete plan[c.key]; else plan[c.key] = 0; savePlan(); compute(); });
+    box.append(el('div', 'chip-row', el('div', '', el('strong', '', CHIPS[c.name].name), el('p', '', `${text}${expires}`)), b));
+  }
+}
+function savePlan() { try { localStorage.setItem('plan', JSON.stringify(plan)); } catch {} }
+
+// ---------------- Pourquoi ce joueur ? ----------------
+const PARTS = { minutes: 'Playing', goals: 'Goals', assists: 'Assists', cleanSheet: 'Clean sheet', defending: 'Defensive actions', saves: 'Saves', bonus: 'Bonus', against: 'Goals against, cards' };
+const average = (p) => {
+  const n = Math.max(1, p.games.length);
+  return Object.fromEntries(Object.keys(PARTS).map((k) => [k, p.games.reduce((s, g) => s + g.parts[k], 0) / n]));
+};
+
+function reason({ out, in: into }) {
+  if (out.available === 0) return `${out.name} is not available${out.news ? `: ${out.news}` : ''}.`;
+  if (out.games.length < into.games.length) return `${into.name} plays ${plural(into.games.length, 'match').replace('matchs', 'matches')}, ${out.name} only ${out.games.length}.`;
+  const a = average(out), b = average(into);
+  const [key] = Object.keys(PARTS).filter((k) => k !== 'against').sort((x, y) => (b[y] - a[y]) - (b[x] - a[x]));
+  const words = { minutes: 'plays more often', goals: 'is more likely to score', assists: 'is more likely to assist', cleanSheet: 'has a better chance of a clean sheet', defending: 'earns more from defensive actions', saves: 'makes more saves', bonus: 'collects more bonus points' };
+  return `${into.name} ${words[key]}. Price: ${money(out.cost)} to ${money(into.cost)}.`;
+}
+
+function showPlayer(p) {
+  document.querySelectorAll('.player').forEach((b) => b.setAttribute('aria-pressed', Number(b.dataset.id) === p.id));
+  const box = $('detail');
+  const club = league.teams[p.team].name;
+  box.replaceChildren(el('h2', '', p.name), el('p', '', `${club}, ${money(p.cost)}, picked by ${p.selected}% of managers`));
+  if (p.news) box.append(el('p', 'news', p.news));
+  if (view.mode === 'build') {
+    const kept = chosen.some((c) => c.id === p.id);
+    const b = el('button', 'plain', kept ? 'Remove from my picks' : 'Add to my picks');
+    b.type = 'button';
+    b.addEventListener('click', () => { if (kept) removePick(p.id); else addPick(p.id); showPlayer(p); });
+    box.append(b);
+  }
+  const parts = average(p);
+  const max = Math.max(1, ...Object.values(parts).map(Math.abs));
+  const bars = el('div', 'bars');
+  for (const [k, label] of Object.entries(PARTS)) {
+    if (Math.abs(parts[k]) < 0.05) continue;
+    const bar = el('i', parts[k] < 0 ? 'minus' : '');
+    bar.style.width = `${(Math.abs(parts[k]) / max) * 100}%`;
+    bars.append(el('span', '', label), bar, el('span', '', one(parts[k]).replace('-', '−')));
+  }
+  const danger = p.games.reduce((s, g) => s + g.danger, 0) / Math.max(1, p.games.length);
+  box.append(el('p', '', `Danger: ${danger.toFixed(2)} goals or assists expected per match.`), el('p', '', 'Where the points come from, per match:'), bars);
+  const body = el('tbody');
+  for (const g of p.games) body.append(el('tr', '', el('td', '', `Gameweek ${g.fixture.week}`), el('td', '', opponent(g)), el('td', '', one(g.total))));
+  if (p.games.length) box.append(el('table', 'games', body));
+}
+
+// ---------------- Build around my picks ----------------
+const POSITIONS = { 1: 'goalkeepers', 2: 'defenders', 3: 'midfielders', 4: 'forwards' };
+const SHORT = { 1: 'GK', 2: 'DEF', 3: 'MID', 4: 'FWD' };
+const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ø/gi, 'o').toLowerCase();
+const budget = () => Math.round(Number($('budget').value) * 10);
+
+function savePicks() {
+  try { localStorage.setItem('picks', JSON.stringify(chosen.map((p) => p.id))); } catch {}
+  drawChips();
+}
+function addPick(id) {
+  const p = league.players.find((x) => x.id === id);
+  const problem = cannotAdd(p, chosen, { positions: POSITIONS, clubs: league.teams });
+  if (problem) return status(problem, true);
+  chosen.push(p);
+  savePicks();
+  status(chosen.length === 15 ? 'Your squad is full. Click Find 20 teams to see its best lineup.' : `${p.name} added. Add another player, or click Find 20 teams.`);
+}
+function removePick(id) { chosen = chosen.filter((p) => p.id !== id); savePicks(); }
+
+function drawChips() {
+  const cost = chosen.reduce((s, p) => s + p.cost, 0), left = 15 - chosen.length;
+  const text = !chosen.length ? 'No picks yet: the app chooses all 15 players.'
+    : `${plural(chosen.length, 'pick')}, ${money(cost)}.${left ? ` ${money(budget() - cost)} left for ${plural(left, 'player')}.` : ''}`;
+  $('chips').replaceChildren(...chosen.map((p) => {
+    const b = el('button', 'chip', `${p.name} ${SHORT[p.pos]}`, el('span', '', '×'));
+    b.type = 'button';
+    b.setAttribute('aria-label', `Remove ${p.name}`);
+    b.addEventListener('click', () => removePick(p.id));
+    return b;
+  }), el('p', 'help', text));
+}
+
+function search() {
+  const words = plain($('search').value).split(/\s+/).filter(Boolean);
+  const list = !words.length ? [] : league.players
+    .filter((p) => p.selectable && words.every((w) => plain(`${p.fullName} ${p.name} ${league.teams[p.team].name} ${league.teams[p.team].short}`).includes(w)))
+    .sort((a, b) => b.total - a.total).slice(0, 8);
+  $('found').hidden = !words.length;
+  $('found').replaceChildren(...(list.length ? list.map((p) => {
+    const b = el('button', '', el('strong', '', p.name), el('span', '', `${league.teams[p.team].short} ${SHORT[p.pos]}`), el('span', 'right', money(p.cost)));
+    b.type = 'button';
+    b.addEventListener('click', () => { addPick(p.id); $('search').value = ''; search(); $('search').focus(); });
+    return b;
+  }) : [el('p', '', 'No player found.')]));
+}
+$('search').addEventListener('input', search);
+$('search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('found').querySelector('button')?.click(); }
+  if (e.key === 'Escape') { $('search').value = ''; search(); }
+});
+$('budget').addEventListener('input', drawChips);
+$('find').addEventListener('click', () => compute(true));
+
+// Les meilleurs titulaires que l'équipe 1 n'a pas
+const stars = (lineup, first) => [...lineup.eleven].filter((p) => !first.eleven.some((q) => q.id === p.id))
+  .sort((a, b) => b.next - a.next).slice(0, 4).map((p) => p.name).join(', ') || 'another bench';
+
+function drawTeams() {
+  const box = $('teams');
+  box.hidden = view.mode !== 'build';
+  if (box.hidden) return;
+  const first = bestLineup(view.teams[0].squad);
+  box.replaceChildren(...view.teams.map((t, i) => {
+    const lineup = bestLineup(t.squad);
+    const b = el('button', '', el('strong', '', `Team ${i + 1}`), el('b', '', one(t.total)),
+      el('span', '', `${money(t.squad.reduce((s, p) => s + p.cost, 0))}, danger ${one(lineup.eleven.reduce((s, p) => s + p.danger, 0))}`),
+      el('span', '', i ? `With ${stars(lineup, first)}` : 'Highest expected points'));
+    b.type = 'button';
+    b.setAttribute('aria-pressed', i === view.index);
+    b.addEventListener('click', () => { view = { ...view, index: i, squad: t.squad, lineup }; draw(); });
+    return b;
+  }));
+}
+
+// ---------------- Matchs : résultats et programme ----------------
+let shownWeek = 1;
+
+function drawMatches() {
+  const list = league.fixtures.filter((f) => f.week === shownWeek).sort((a, b) => (a.kickoff || '').localeCompare(b.kickoff || ''));
+  const done = list.filter((f) => f.finished).length;
+  $('weekName').textContent = `Gameweek ${shownWeek}`;
+  $('weekPrev').disabled = shownWeek <= 1;
+  $('weekNext').disabled = shownWeek >= league.lastWeek;
+  const rows = [el('p', '', !list.length ? 'No match this week.' : done === list.length ? 'Final results' : done ? `${done} of ${list.length} matches played` : 'Matches to come')];
+  let day = null;
+  for (const f of list) {
+    const when = f.kickoff && new Date(f.kickoff);
+    const label = when ? when.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : 'Date to be confirmed';
+    if (label !== day) rows.push(el('h3', '', day = label));
+    const live = f.started && !f.finished;
+    const scored = (f.finished || live) && f.homeGoals != null;
+    const middle = scored ? `${f.homeGoals} – ${f.awayGoals}` : when ? when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '–';
+    const side = (id, wins, away) => el('span', `${away ? 'guest' : 'host'}${wins ? ' win' : ''}`, league.teams[id].name);
+    rows.push(el('div', 'match-row',
+      side(f.home, f.finished && f.homeGoals > f.awayGoals),
+      el('span', scored ? 'score' : 'time', middle, live ? el('small', '', 'Live') : null),
+      side(f.away, f.finished && f.awayGoals > f.homeGoals, true)));
+  }
+  $('matchList').replaceChildren(...rows);
+  $('matches').hidden = false;
+}
+
+// Au départ : la journée en cours si elle n'est pas finie, sinon la prochaine
+function startWeek() {
+  const current = league.fixtures.filter((f) => f.week === league.last);
+  return current.some((f) => !f.finished) ? league.last : league.next.week;
+}
+$('weekPrev').addEventListener('click', () => { shownWeek--; drawMatches(); });
+$('weekNext').addEventListener('click', () => { shownWeek++; drawMatches(); });
+
+// ---------------- Calcul ----------------
+async function compute(find = false) {
+  const id = ++run;
+  const kind = mode(), n = weekCount();
+  $('mine').hidden = kind !== 'mine';
+  $('build').hidden = kind !== 'build';
+  // On cherche les 20 équipes quand l'utilisateur a fini de choisir, pas à chaque clic
+  if (kind === 'build' && !find) {
+    $('title').textContent = 'Build around your picks';
+    $('result').hidden = true;
+    drawChips();
+    return status('Choose as many players as you like. The app completes the squad with the best players for your budget, in 20 different teams, from the strongest to the weakest.');
+  }
+  if (kind === 'mine' && !myTeam) {
+    $('title').textContent = 'Improve your team';
+    $('result').hidden = true;
+    return status('Enter your team ID to see your best lineup, your captain and the transfers to make.');
+  }
+  $('result').classList.add('busy');
+  $('find').disabled = true;
+  status('Finding the best team.');
+  try {
+    const { week } = league.next;
+    const weeks = Array.from({ length: n }, (_, i) => week + i).filter((w) => w <= league.lastWeek);
+    const players = projectAll(league.players, Object.keys(league.teams).map(Number), league.fixtures, weeks);
+    let result;
+    if (kind === 'best') {
+      const { squad } = await bestSquad(players);
+      result = { squad, transfers: [], budget: 1000 };
+    } else if (kind === 'build') {
+      if (!(budget() >= 700 && budget() <= 1200)) throw new Error('Choose a budget between £70m and £120m.');
+      const must = chosen.map((p) => p.id);
+      let squads;
+      try {
+        squads = await manySquads(players, { budget: budget(), must, focus: document.querySelector('[name=focus]:checked').value, variety: document.querySelector('[name=variety]:checked').value, onProgress: (k) => id === run && status(`${k} of 20 teams found.`) });
+      } catch (err) {
+        if (!err.impossible) throw err;
+        throw new Error(`Your picks leave too little money for the other ${plural(15 - must.length, 'player')}. Remove an expensive player or raise the budget.`);
+      }
+      const teams = squads.map((squad) => ({ squad, total: planTotal(squad, weeks) })).sort((a, b) => b.total - a.total);
+      result = { teams, index: 0, squad: teams[0].squad, transfers: [], budget: budget() };
+    } else {
+      // Les chips se décident sur 5 semaines au moins, même si on regarde plus court
+      const ahead = Array.from({ length: Math.max(n, 5) }, (_, i) => week + i).filter((w) => w <= league.lastWeek);
+      const pool = projectAll(league.players, Object.keys(league.teams).map(Number), league.fixtures, ahead);
+      const current = pool.filter((p) => myTeam.squad.includes(p.id));
+      const budget = myTeam.bank + current.reduce((s, p) => s + p.cost, 0);
+      const chips = openChips(league.chips, myTeam.used, ahead);
+      for (const key of Object.keys(plan)) if (!chips.some((c) => c.key === key)) delete plan[key];
+      // Un chip prévu plus loin que la période choisie : on regarde assez loin pour le voir
+      const span = Object.keys(plan).length ? ahead : weeks;
+      const out = await planTeam(pool, {
+        squad: current, budget, transfers: Number($('transfers').value), weeks: span, plan,
+        chips: chips.map((c) => ({ ...c, weeks: c.weeks.filter((w) => span.includes(w)) })).filter((c) => c.weeks.length),
+      });
+      result = { ...out, ...out.views[0], transfers: listTransfers(current, out.squad), budget, planWeeks: span };
+    }
+    if (id !== run) return;
+    view = { week, chip: null, lineup: result.lineup || bestLineup(result.squad), ...result, mode: kind };
+    $('title').textContent = kind === 'best' ? `Best squad for gameweek ${week}` : kind === 'mine' ? myTeam.name : `${plural(result.teams.length, 'team')} ${chosen.length ? 'around your picks' : 'to choose from'}`;
+    draw();
+    const span = weeks.length === 1 ? `gameweek ${week}` : `gameweeks ${week} to ${weeks.at(-1)}`;
+    status(kind === 'best'
+      ? `The strongest 15 players for £100m over ${span}. The number on each shirt is the expected points for gameweek ${week}. Click a shirt to see why.`
+      : kind === 'build' ? `The big number is the expected points over ${span}, with the best captain each week. ${{ little: 'Only a few players change from team to team.', lot: 'A player appears in 5 teams at most.', all: 'No player appears twice, so the last teams are weaker, and there can be fewer than 20.' }[document.querySelector('[name=variety]:checked').value]}${chosen.length ? ' Your picks are in every team.' : ''} Under each team: the best starters that team 1 does not have.`
+      : `${myTeam.manager ? `${myTeam.manager}'s team as of the last deadline` : 'Your team'}, planned for gameweeks ${view.planWeeks[0]} to ${view.planWeeks.at(-1)}. Click a gameweek to see its lineup. Prices are today's, so the money you get for a player can be slightly lower.`);
+  } catch (err) {
+    console.error(err);
+    if (id === run) { status(err.message, true); $('result').hidden = true; }
+  } finally {
+    if (id === run) { $('result').classList.remove('busy'); $('find').disabled = false; }
+  }
+}
+
+document.querySelectorAll('[name=mode], [name=weeks]').forEach((r) => r.addEventListener('change', () => compute(r.name === 'weeks' && view?.mode === 'build' && !$('result').hidden)));
+$('transfers').addEventListener('change', () => myTeam && compute());
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (mode() === 'build') return compute(true);
+  if (mode() !== 'mine') return;
+  const id = ($('teamId').value.match(/entry\/(\d+)/) || $('teamId').value.match(/^\s*(\d+)\s*$/))?.[1];
+  if (!id) return status('A team ID is a number, for example 1234567.', true);
+  const button = $('mine').querySelector('.primary');
+  button.disabled = true;
+  status('Loading your team.');
+  try {
+    myTeam = await loadTeam(id, league.last);
+    history.replaceState(null, '', location.pathname);
+    $('teamId').value = id;
+    try { localStorage.setItem('team', id); } catch {}
+    await compute();
+    checkUrgent();
+  } catch (err) {
+    status(err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// ---------------- Ce que l'IA peut lire et faire ----------------
+let cached = null;
+let checkUrgent = () => {};
+// Prévisions sur 5 journées, toujours les mêmes pour le chat, quels que soient les réglages de la page
+const forecast = () => (cached ||= projectAll(league.players, Object.keys(league.teams).map(Number), league.fixtures,
+  Array.from({ length: 5 }, (_, i) => league.next.week + i).filter((w) => w <= league.lastWeek)));
+const brief = (p) => `${p.name} ${league.teams[p.team].short} ${SHORT[p.pos]} £${p.cost / 10} ${one(p.next)}`;
+const pressed = (name, value) => { const r = document.querySelector(`[name=${name}][value="${value}"]`); if (r) r.checked = true; };
+
+function describeView() {
+  if (!view || $('result').hidden) return 'nothing yet';
+  const l = view.lineup;
+  const lines = [`Screen: ${$('title').textContent}. GW${view.week}: ${one(l.total)} expected points, ${l.formation}, captain ${l.captain.name}, vice ${l.vice.name}.`,
+    `Starters (club, position, price, expected points): ${l.eleven.map(brief).join('; ')}.`, `Bench: ${l.bench.map(brief).join('; ')}.`];
+  if (view.mode === 'mine') {
+    lines.push(`Suggested transfers: ${view.transfers.map((t) => `${t.out.name} out, ${t.in.name} in (+${one(t.gain)})`).join('; ') || 'none'}. Money left: ${money(view.budget - view.squad.reduce((s, p) => s + p.cost, 0))}.`);
+    lines.push(`Weeks: ${view.views.map((v) => `GW${v.week} ${one(v.lineup.total)}${v.chip ? ` with ${CHIPS[v.chip].name}` : ''}`).join(', ')}.`);
+    lines.push(`Chips available: ${view.advice.map((a) => `${CHIPS[a.name].name} (GW${a.start}-${a.stop}${a.planned ? `, planned GW${a.planned}` : a.best ? `, best GW${a.best.week}${a.best.gain != null ? ` +${one(a.best.gain)}` : ''}` : ''})`).join('; ')}.`);
+  }
+  if (view.mode === 'build') lines.push(`Teams found: ${view.teams.length}, from ${one(view.teams[0].total)} to ${one(view.teams.at(-1).total)} points.`);
+  return lines.join('\n');
+}
+
+function chatState() {
+  const own = myTeam ? forecast().filter((p) => myTeam.squad.includes(p.id)).map(brief).join('; ') : null;
+  return [`Next gameweek: ${league.next.week}, deadline ${$('deadline').textContent.split(': ').slice(1).join(': ')}.`,
+    own ? `User's current 15 players: ${own}. Chips already played: ${myTeam.used.map((u) => `${CHIPS[u.name]?.name || u.name} GW${u.week}`).join(', ') || 'none'}.`
+      : 'The user has not loaded a team yet. To plan it, they open My team and enter their team ID.',
+    describeView()].join('\n');
+}
+
+// Lance un calcul comme si l'utilisateur avait cliqué, puis rend ce que la page affiche
+async function drive(find) {
+  await compute(find);
+  if ($('status').classList.contains('error')) throw new Error($('status').textContent);
+  return describeView();
+}
+// La phrase exacte montrée avant chaque changement. Elle vient du code, pas de l'IA.
+const confirms = {
+  plan_team({ transfers, chips = [] }) {
+    if (!myTeam) throw new Error('No team loaded. The user must open My team and enter their team ID first.');
+    const names = chips.map((c) => CHIPS[c]?.name).filter(Boolean);
+    const count = transfers >= 1 && transfers <= 5 ? Math.round(transfers) : Number($('transfers').value);
+    return `Plan your team again with ${plural(count, 'transfer')} and ${names.length ? names.join(' and ') : 'no chip'}? This replaces the plan on the page.`;
+  },
+  build_teams({ must_have = [], budget: pounds, focus }) {
+    const names = must_have.slice(0, 15).map((n) => findPlayer(n, league.players, league.teams)?.name || `${n} (not found)`);
+    const goal = { danger: 'the most danger', safe: 'the safest choice' }[focus] || 'the most points';
+    return `Build teams ${names.length ? `around ${names.join(', ')}` : 'without fixed players'}, for £${pounds || $('budget').value}m and ${goal}? This replaces the picks on the page.`;
+  },
+};
+
+// Ce qui ne peut pas attendre. Des règles simples, vérifiées par l'app à chaque chargement d'équipe.
+function urgentThings() {
+  if (!myTeam) return [];
+  const list = [];
+  const { week, deadline } = league.next;
+  const hours = (Date.parse(deadline) - Date.now()) / 36e5;
+  const own = forecast().filter((p) => myTeam.squad.includes(p.id));
+  const replan = (extra = []) => () => commands.planTeam({ transfers: Number($('transfers').value), chips: [...new Set([...Object.keys(plan).map((k) => k.split('-')[0]), ...extra])] });
+  const done = () => 'Done. The new plan is on the page. The official game does not change until you do it there.';
+  if (hours > 0 && hours < 24) list.push({ id: `deadline-${week}`, text: `The gameweek ${week} deadline is in ${hours < 1 ? 'less than an hour' : plural(Math.floor(hours), 'hour')}. Save your team in the official game.` });
+  const hurt = own.filter((p) => p.available < 1);
+  if (hurt.length) {
+    list.push({
+      id: `hurt-${hurt.map((p) => p.id).join('-')}`, yes: 'OK, plan it', action: replan(), done,
+      text: `${hurt.map((p) => `${p.name}: ${p.news || `${Math.round(p.available * 100)}% chance to play`}`).join('. ')}. Shall I look for the best transfers now?`,
+    });
+  }
+  const ahead = [week];
+  for (const c of openChips(league.chips, myTeam.used, ahead).filter((x) => x.stop === week && !(x.key in plan))) {
+    if (c.name === 'wildcard') { list.push({ id: `chip-${c.key}`, text: `Your Wildcard is lost after gameweek ${week}.` }); continue; }
+    list.push({ id: `chip-${c.key}`, yes: 'OK, plan it', action: replan([c.name]), done, text: `Your ${CHIPS[c.name].name} is lost after gameweek ${week}. Shall I plan it for gameweek ${week}?` });
+  }
+  return list;
+}
+
+const commands = {
+  async planTeam({ transfers, chips = [] }) {
+    if (!myTeam) throw new Error('No team loaded. The user must open My team and enter their team ID first.');
+    pressed('mode', 'mine');
+    if (transfers >= 1 && transfers <= 5) $('transfers').value = Math.round(transfers);
+    const ahead = Array.from({ length: 5 }, (_, i) => league.next.week + i).filter((w) => w <= league.lastWeek);
+    const open = openChips(league.chips, myTeam.used, ahead);
+    const missing = [];
+    plan = {};
+    for (const name of chips) {
+      const c = open.find((x) => x.name === name);
+      if (c) plan[c.key] = 0; else missing.push(CHIPS[name]?.name || name);
+    }
+    savePlan();
+    const result = await drive();
+    return missing.length ? `Not available in the next 5 gameweeks: ${missing.join(', ')}.\n${result}` : result;
+  },
+  async buildTeams({ ids, budget: pounds, focus, variety }) {
+    const picks = [];
+    for (const id of new Set(ids)) {
+      const p = league.players.find((x) => x.id === id);
+      const problem = cannotAdd(p, picks, { positions: POSITIONS, clubs: league.teams });
+      if (problem) throw new Error(problem);
+      picks.push(p);
+    }
+    chosen = picks;
+    savePicks();
+    if (pounds) $('budget').value = pounds;
+    if (focus) pressed('focus', focus);
+    if (variety) pressed('variety', variety);
+    pressed('mode', 'build');
+    return drive(true);
+  },
+};
+
+async function start() {
+  try {
+    league = await loadLeague();
+    const when = new Date(league.next.deadline).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    $('deadline').textContent = `Gameweek ${league.next.week} deadline: ${when}, your time`;
+    try { $('teamId').value = localStorage.getItem('team') || ''; } catch {}
+    $('form').hidden = false;
+    try {
+      const ids = JSON.parse(localStorage.getItem('picks') || '[]');
+      chosen = league.players.filter((p) => p.selectable && ids.includes(p.id));
+    } catch {}
+    shownWeek = startWeek();
+    drawMatches();
+    try { plan = JSON.parse(localStorage.getItem('plan') || '{}') || {}; } catch {}
+    const params = new URLSearchParams(location.search);
+    myTeam = teamFromUrl(params, league.players);
+    if (myTeam) {
+      document.querySelector('[name=mode][value=mine]').checked = true;
+      if (/^[1-5]$/.test(params.get('transfers') || '')) $('transfers').value = params.get('transfers');
+    }
+    const coach = startChat({ tools: makeTools({ league, forecast, ...commands }), confirms, getState: chatState });
+    checkUrgent = () => coach.alerts(urgentThings());
+    await compute();
+    checkUrgent();
+  } catch (err) {
+    console.error(err);
+    $('title').textContent = 'FPL data is not available';
+    status(err.message, true);
+  }
+}
+start();
