@@ -34,8 +34,8 @@ export function findClub(name, teams) {
 export function makeTools(app) {
   const { league } = app;
   const club = (id) => league.teams[id].short;
-  const versus = (g) => `GW${g.fixture.week} ${club(g.opponent)} ${g.home ? 'home' : 'away'} ${one(g.total)}`;
-  const row = (p) => ({ name: p.name, club: club(p.team), pos: SHORT[p.pos], price: p.cost / 10, next_week: one(p.next), five_weeks: one(p.points), danger: Math.round(p.danger * 100) / 100, ...(p.news ? { news: p.news } : {}) });
+  const versus = (g) => `GW${g.fixture.week} ${g.home ? 'home' : 'away'} against ${club(g.opponent)}: ${one(g.total)} points`;
+  const row = (p) => ({ name: p.name, club: league.teams[p.team].name, position: SHORT[p.pos], price_m: p.cost / 10, points_next_week: one(p.next), points_five_weeks: one(p.points), danger: Math.round(p.danger * 100) / 100, ...(p.news ? { news: p.news } : {}) });
   const need = (name) => {
     const p = findPlayer(name, app.forecast(), league.teams);
     if (!p) throw new Error(`No player called ${name}.`);

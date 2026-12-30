@@ -1,6 +1,13 @@
 // La fenêtre de chat. tools = { nom: fonction } exécutées ici ; getState() = résumé de l'app pour l'IA
 // confirms = { nom: (réglages) => phrase } : ces outils changent la page. Ils ne partent JAMAIS sans un OK.
 // C'est le code qui l'impose, pas une consigne donnée à l'IA : elle ne peut pas le contourner.
+// Langue du dernier échange, gardée pour la prochaine visite (cartes et alertes)
+let tunisian = false;
+try { tunisian = localStorage.getItem('chat-language') === 'tn'; } catch {}
+export const chatInTunisian = () => tunisian;
+const t = (en, tn) => (tunisian ? tn : en);
+
+const WAITING_TN = { find_players: 'Nlawwej 3la joueurs', player_details: 'Na9ra fel data', matches: 'Nchouf el matchs', plan_team: 'Na7seb fel plan', build_teams: 'Nabni fel équipes' };
 const WAITING = { find_players: 'Looking for players', player_details: 'Reading the player data', matches: 'Checking the matches', plan_team: 'Planning your team', build_teams: 'Building the teams' };
 const MAX_STEPS = 5; // une question peut demander plusieurs outils, mais pas à l'infini
 
@@ -40,11 +47,11 @@ export function startChat({ tools, confirms, getState }) {
   };
 
   // Pose une question avec OK / No et attend la réponse
-  function approve(question, yes = 'OK', no = 'No') {
+  function approve(question, yes = 'OK', no = t('No', 'La')) {
     return new Promise((resolve) => {
       const card = node('div');
       const row = node('div', 'choices');
-      const choose = (ok) => () => { row.replaceChildren(node('span', '', ok ? 'You said OK.' : 'You said no. Nothing changed.')); resolve(ok); };
+      const choose = (ok) => () => { row.replaceChildren(node('span', '', ok ? t('You said OK.', '9olt OK.') : t('You said no. Nothing changed.', '9olt la. Ma tbaddel chay.'))); resolve(ok); };
       const b1 = node('button', 'primary', yes), b2 = node('button', 'plain', no);
       b1.type = b2.type = 'button';
       b1.addEventListener('click', choose(true));
@@ -67,7 +74,7 @@ export function startChat({ tools, confirms, getState }) {
       // Quota gratuit par minute : on attend le temps demandé
       if (res.status === 429 && tries < 2 && (out.retryAfter || 10) <= 60) {
         const wait = out.retryAfter || 10;
-        note(`The AI is busy. Trying again in ${wait} seconds`);
+        note(t(`The AI is busy. Trying again in ${wait} seconds`, `El AI mechghoul. N3awed ba3d ${wait} thweni`));
         await new Promise((r) => setTimeout(r, wait * 1000));
         continue;
       }
@@ -77,7 +84,7 @@ export function startChat({ tools, confirms, getState }) {
 
   // Les derniers échanges seulement, en commençant toujours par une question de l'utilisateur
   function recent() {
-    let from = Math.max(0, history.length - 12);
+    let from = Math.max(0, history.length - 8);
     while (from < history.length && history[from].role !== 'user') from++;
     if (from === history.length) from = history.findLastIndex((m) => m.role === 'user');
     return history.slice(from);
@@ -91,11 +98,13 @@ export function startChat({ tools, confirms, getState }) {
     const start = history.length;
     history.push({ role: 'user', content: question.trim() });
     add('me', question.trim());
-    const waiting = add('coach waiting', 'Thinking');
+    const waiting = add('coach waiting', t('Thinking', 'N5ammem'));
     const note = (t) => { waiting.textContent = t; };
     try {
       for (let step = 0; ; step++) {
         const out = await send(recent(), note);
+        tunisian = !!out.tunisian;
+        try { localStorage.setItem('chat-language', tunisian ? 'tn' : 'other'); } catch {}
         if (!out.tool_calls?.length || step === MAX_STEPS) {
           const answer = out.content || 'I did not find an answer. Ask in another way.';
           history.push({ role: 'assistant', content: answer });
@@ -105,23 +114,24 @@ export function startChat({ tools, confirms, getState }) {
         history.push({ role: 'assistant', content: out.content || '', tool_calls: out.tool_calls });
         for (const call of out.tool_calls) {
           const { name } = call.function;
-          note(WAITING[name] || 'Working');
+          const doing = (tunisian ? WAITING_TN : WAITING)[name] || 'Working';
+          note(doing);
           let result;
           try {
             if (!Object.hasOwn(tools, name)) throw new Error('unknown tool');
             const args = JSON.parse(call.function.arguments || '{}') || {};
             if (confirms[name]) {
-              note('Waiting for your answer');
+              note(t('Waiting for your answer', 'Nestanna fi jawabek'));
               const ok = await approve(confirms[name](args)); // peut lancer une erreur si la demande est impossible
               $('chatLog').append(waiting);
               if (!ok) result = 'declined: the user said no, nothing changed';
-              else note(WAITING[name] || 'Working');
+              else note(doing);
             }
             result ??= await tools[name](args);
           } catch (err) { result = { error: err.message }; } // l'IA lit l'erreur et l'explique
           history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 3400) });
         }
-        note('Thinking');
+        note(t('Thinking', 'N5ammem'));
       }
     } catch (err) {
       history.length = start; // on oublie la question ratée, pour pouvoir la reposer

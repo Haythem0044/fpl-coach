@@ -1,7 +1,7 @@
 import { loadLeague, loadTeam, teamFromUrl } from './js/data.js';
 import { projectAll } from './js/projection.js';
 import { bestLineup, bestSquad, cannotAdd, listTransfers, manySquads, planTotal } from './js/optimizer.js';
-import { startChat } from './js/chat.js';
+import { chatInTunisian, startChat } from './js/chat.js';
 import { findPlayer, makeTools } from './js/coach-tools.js';
 import { CHIPS, openChips, planTeam } from './js/planner.js';
 
@@ -405,14 +405,16 @@ let checkUrgent = () => {};
 // Prévisions sur 5 journées, toujours les mêmes pour le chat, quels que soient les réglages de la page
 const forecast = () => (cached ||= projectAll(league.players, Object.keys(league.teams).map(Number), league.fixtures,
   Array.from({ length: 5 }, (_, i) => league.next.week + i).filter((w) => w <= league.lastWeek)));
-const brief = (p) => `${p.name} ${league.teams[p.team].short} ${SHORT[p.pos]} £${p.cost / 10} ${one(p.next)}`;
+// Tout est nommé : avec « Trafford LEE GK £5.2 4.6 », l'IA croyait que Lee était un gardien à 5,2 points
+const ROLE = { 1: 'goalkeeper', 2: 'defender', 3: 'midfielder', 4: 'forward' };
+const brief = (p) => `${p.name} (${ROLE[p.pos]}, plays for ${league.teams[p.team].name}, price £${p.cost / 10}m, expects ${one(p.next)} points)`;
 const pressed = (name, value) => { const r = document.querySelector(`[name=${name}][value="${value}"]`); if (r) r.checked = true; };
 
 function describeView() {
   if (!view || $('result').hidden) return 'nothing yet';
   const l = view.lineup;
   const lines = [`Screen: ${$('title').textContent}. GW${view.week}: ${one(l.total)} expected points, ${l.formation}, captain ${l.captain.name}, vice ${l.vice.name}.`,
-    `Starters (club, position, price, expected points): ${l.eleven.map(brief).join('; ')}.`, `Bench: ${l.bench.map(brief).join('; ')}.`];
+    `STARTERS (11): ${l.eleven.map(brief).join('; ')}.`, `BENCH (4): ${l.bench.map(brief).join('; ')}.`];
   if (view.mode === 'mine') {
     lines.push(`Suggested transfers: ${view.transfers.map((t) => `${t.out.name} out, ${t.in.name} in (+${one(t.gain)})`).join('; ') || 'none'}. Money left: ${money(view.budget - view.squad.reduce((s, p) => s + p.cost, 0))}.`);
     lines.push(`Weeks: ${view.views.map((v) => `GW${v.week} ${one(v.lineup.total)}${v.chip ? ` with ${CHIPS[v.chip].name}` : ''}`).join(', ')}.`);
@@ -423,7 +425,8 @@ function describeView() {
 }
 
 function chatState() {
-  const own = myTeam ? forecast().filter((p) => myTeam.squad.includes(p.id)).map(brief).join('; ') : null;
+  // Si l'équipe est déjà à l'écran, on ne la répète pas : le quota compte chaque mot
+  const own = !myTeam ? null : forecast().filter((p) => myTeam.squad.includes(p.id)).map((p) => (view?.mode === 'mine' ? p.name : brief(p))).join('; ');
   return [`Next gameweek: ${league.next.week}, deadline ${$('deadline').textContent.split(': ').slice(1).join(': ')}.`,
     own ? `User's current 15 players: ${own}. Chips already played: ${myTeam.used.map((u) => `${CHIPS[u.name]?.name || u.name} GW${u.week}`).join(', ') || 'none'}.`
       : 'The user has not loaded a team yet. To plan it, they open My team and enter their team ID.',
@@ -436,18 +439,25 @@ async function drive(find) {
   if ($('status').classList.contains('error')) throw new Error($('status').textContent);
   return describeView();
 }
+// Même message en anglais ou en tunisien, selon la langue du dernier échange
+const say = (en, tn) => (chatInTunisian() ? tn : en);
+
 // La phrase exacte montrée avant chaque changement. Elle vient du code, pas de l'IA.
 const confirms = {
   plan_team({ transfers, chips = [] }) {
     if (!myTeam) throw new Error('No team loaded. The user must open My team and enter their team ID first.');
     const names = chips.map((c) => CHIPS[c]?.name).filter(Boolean);
     const count = transfers >= 1 && transfers <= 5 ? Math.round(transfers) : Number($('transfers').value);
-    return `Plan your team again with ${plural(count, 'transfer')} and ${names.length ? names.join(' and ') : 'no chip'}? This replaces the plan on the page.`;
+    const list = names.join(' + ');
+    return say(`Plan your team again with ${plural(count, 'transfer')} and ${list || 'no chip'}? This replaces the plan on the page.`,
+      `N3awed el plan mta3 équiptek b ${count} transfer${count > 1 ? 's' : ''} w ${list || 'bla chip'}? El plan elli fel page yetbaddel.`);
   },
   build_teams({ must_have = [], budget: pounds, focus }) {
     const names = must_have.slice(0, 15).map((n) => findPlayer(n, league.players, league.teams)?.name || `${n} (not found)`);
     const goal = { danger: 'the most danger', safe: 'the safest choice' }[focus] || 'the most points';
-    return `Build teams ${names.length ? `around ${names.join(', ')}` : 'without fixed players'}, for £${pounds || $('budget').value}m and ${goal}? This replaces the picks on the page.`;
+    const tn = { danger: 'akther khoutoura', safe: 'a9all mojazfa' }[focus] || 'akther points';
+    return say(`Build teams ${names.length ? `around ${names.join(', ')}` : 'without fixed players'}, for £${pounds || $('budget').value}m and ${goal}? This replaces the picks on the page.`,
+      `Na3mellek équipes ${names.length ? `b ${names.join(', ')}` : 'bla joueurs m7addin'}, b £${pounds || $('budget').value}m, w nlawwej 3la ${tn}? El ekhtiyarat elli fel page yetbadlou.`);
   },
 };
 
@@ -459,19 +469,20 @@ function urgentThings() {
   const hours = (Date.parse(deadline) - Date.now()) / 36e5;
   const own = forecast().filter((p) => myTeam.squad.includes(p.id));
   const replan = (extra = []) => () => commands.planTeam({ transfers: Number($('transfers').value), chips: [...new Set([...Object.keys(plan).map((k) => k.split('-')[0]), ...extra])] });
-  const done = () => 'Done. The new plan is on the page. The official game does not change until you do it there.';
-  if (hours > 0 && hours < 24) list.push({ id: `deadline-${week}`, text: `The gameweek ${week} deadline is in ${hours < 1 ? 'less than an hour' : plural(Math.floor(hours), 'hour')}. Save your team in the official game.` });
+  const done = () => say('Done. The new plan is on the page. The official game does not change until you do it there.', 'Sayee. El plan ejdid fel page. El jeu el rasmi ma yetbaddel ken ki ta3melha enti ghadika.');
+  const yes = say('OK, plan it', 'Ey, a3melha');
+  if (hours > 0 && hours < 24) list.push({ id: `deadline-${week}`, text: say(`The gameweek ${week} deadline is in ${hours < 1 ? 'less than an hour' : plural(Math.floor(hours), 'hour')}. Save your team in the official game.`, `El deadline mta3 journée ${week} ba3d ${hours < 1 ? 'a9all men sa3a' : `${Math.floor(hours)} sa3at`}. Sajjel équiptek fel jeu el rasmi.`) });
   const hurt = own.filter((p) => p.available < 1);
   if (hurt.length) {
     list.push({
-      id: `hurt-${hurt.map((p) => p.id).join('-')}`, yes: 'OK, plan it', action: replan(), done,
-      text: `${hurt.map((p) => `${p.name}: ${p.news || `${Math.round(p.available * 100)}% chance to play`}`).join('. ')}. Shall I look for the best transfers now?`,
+      id: `hurt-${hurt.map((p) => p.id).join('-')}`, yes, action: replan(), done,
+      text: ((who) => say(`${who}. Shall I look for the best transfers now?`, `${who}. T7eb nlawwejlek 3la a7sen transfers tawa?`))(hurt.map((p) => `${p.name}: ${p.news || `${Math.round(p.available * 100)}% chance to play`}`).join('. ')),
     });
   }
   const ahead = [week];
   for (const c of openChips(league.chips, myTeam.used, ahead).filter((x) => x.stop === week && !(x.key in plan))) {
-    if (c.name === 'wildcard') { list.push({ id: `chip-${c.key}`, text: `Your Wildcard is lost after gameweek ${week}.` }); continue; }
-    list.push({ id: `chip-${c.key}`, yes: 'OK, plan it', action: replan([c.name]), done, text: `Your ${CHIPS[c.name].name} is lost after gameweek ${week}. Shall I plan it for gameweek ${week}?` });
+    if (c.name === 'wildcard') { list.push({ id: `chip-${c.key}`, text: say(`Your Wildcard is lost after gameweek ${week}.`, `El Wildcard mte3ek yetna7a ba3d journée ${week}.`) }); continue; }
+    list.push({ id: `chip-${c.key}`, yes, action: replan([c.name]), done, text: say(`Your ${CHIPS[c.name].name} is lost after gameweek ${week}. Shall I plan it for gameweek ${week}?`, `El ${CHIPS[c.name].name} mte3ek yetna7a ba3d journée ${week}. T7eb n7ottou fel journée ${week}?`) });
   }
   return list;
 }

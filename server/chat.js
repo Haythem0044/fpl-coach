@@ -1,6 +1,8 @@
 // Le chat. Le serveur garde la clé et les règles ; les outils, eux, tournent dans la page,
 // parce que les données et le solveur y sont déjà. Le dialogue se passe ainsi :
 //   page -> question -> IA -> « appelle l'outil plan_team » -> page calcule -> résultat -> IA -> réponse
+import { GUIDE, REWRITE, looksWrong, toTunisianLetters, wantsTunisian } from './tunisian.js';
+
 const MODEL = process.env.LLM_MODEL || 'openai/gpt-oss-120b';
 
 const fn = (name, description, properties, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -28,13 +30,15 @@ const TOOLS = [
 ];
 
 const RULES = `You are the assistant inside FPL Coach, an app for Fantasy Premier League.
-- Reply in the language AND the alphabet of the user's last message. If they write Tunisian Arabic in Latin letters ("chniya ray'ek fi Haaland"), answer the same way, in simple Tunisian with Latin letters only.
+- Reply in the language of the user's last message.
+- If the user says they did not understand, explain the same thing again in simpler words, without new numbers.
 - Understand spelling mistakes and nicknames. If a request can be read in two very different ways, ask one short question.
 - Facts about players, prices, fixtures, points and injuries come ONLY from the app state and the tools. Your own memory of football is out of date: never use it for these. Without data, say you do not know.
 - Never act on your own initiative. Call plan_team or build_teams only when the user asks for that change. If you think another change is useful, say it in words and ask first.
 - The page asks the user to approve every change before it happens. If the result says "declined", accept it: do not try again and do not insist. Nothing has changed unless the result shows it.
 - After an approved change, say what to look at on the page.
 - Give a clear recommendation first, then the reason with one or two numbers. 2 to 6 short sentences, or a short list. No tables.
+- Read the app state with care: each player has a name, a position, a CLUB, a price and expected points. A club (Leeds, Spurs) is never a player, and a price is never points. Before saying that a player is on the bench or starts, check the two lists.
 - Points are estimates. When two options are within 0.5 points, say that it is close.
 - You cannot change the team in the official game: the user does that before the deadline.
 - "danger" means expected goals plus assists.
@@ -68,11 +72,25 @@ export async function chat({ messages, state } = {}) {
   const key = process.env.GROQ_API_KEY;
   if (!key) return { status: 503, body: { error: 'The chat needs a free Groq key. Add GROQ_API_KEY=... to the .env file and restart.' } };
 
-  const body = {
-    model: MODEL, temperature: 0.4, max_tokens: 1200, tools: TOOLS,
-    ...(MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}),
-    messages: [{ role: 'system', content: `${RULES}\n\nAPP STATE (data):\n${text(state, 4000)}` }, ...list],
-  };
+  const tunisian = wantsTunisian(list);
+  const data = text(state, 6000);
+  const system = [RULES, tunisian ? GUIDE : '', `APP STATE (data):\n${data}`].filter(Boolean).join('\n\n');
+  const first = await callGroq(key, { temperature: tunisian ? 0.3 : 0.4, max_tokens: 1200, tools: TOOLS, messages: [{ role: 'system', content: system }, ...list] });
+  if (first.error) return first.error;
+  let { content } = first;
+  if (tunisian && content && !first.tool_calls.length) {
+    // La réponse n'est pas en vrai tunisien : une réécriture, courte, sans les données
+    if (looksWrong(content)) {
+      const again = await callGroq(key, { temperature: 0.2, max_tokens: 700, messages: [{ role: 'system', content: REWRITE }, { role: 'user', content }] });
+      if (again.content) content = again.content; // si ça échoue, on garde la première version
+    }
+    content = toTunisianLetters(content, data);
+  }
+  return { status: 200, body: { content, tool_calls: first.tool_calls, tunisian } };
+}
+
+async function callGroq(key, request) {
+  const body = { model: MODEL, ...(MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}), ...request };
   for (let attempt = 0; ; attempt++) {
     let res, data;
     try {
@@ -80,16 +98,16 @@ export async function chat({ messages, state } = {}) {
         method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
       data = await res.json();
-    } catch { return { status: 502, body: { error: 'The AI did not answer. Try again.' } }; }
+    } catch { return { error: { status: 502, body: { error: 'The AI did not answer. Try again.' } } }; }
     if (res.ok) {
       const m = data.choices?.[0]?.message || {};
-      return { status: 200, body: { content: m.content || '', tool_calls: (m.tool_calls || []).map((c) => ({ id: c.id, type: 'function', function: { name: c.function.name, arguments: c.function.arguments } })) } };
+      return { content: m.content || '', tool_calls: (m.tool_calls || []).map((c) => ({ id: c.id, type: 'function', function: { name: c.function.name, arguments: c.function.arguments } })) };
     }
     // Le modèle écrit parfois un appel d'outil mal formé : un deuxième essai suffit en général
     if (data?.error?.code === 'tool_use_failed' && attempt === 0) continue;
     console.error('chat:', res.status, data?.error?.message);
-    if (res.status === 429 || res.status >= 500) return { status: 429, body: { error: 'The AI is busy.', retryAfter: Math.ceil(Number(res.headers.get('retry-after'))) || 8 } };
-    if (res.status === 401) return { status: 502, body: { error: 'The Groq key is not valid. Check GROQ_API_KEY.' } };
-    return { status: 502, body: { error: 'The AI could not answer. Ask in another way.' } };
+    if (res.status === 429 || res.status >= 500) return { error: { status: 429, body: { error: 'The AI is busy.', retryAfter: Math.ceil(Number(res.headers.get('retry-after'))) || 8 } } };
+    if (res.status === 401) return { error: { status: 502, body: { error: 'The Groq key is not valid. Check GROQ_API_KEY.' } } };
+    return { error: { status: 502, body: { error: 'The AI could not answer. Ask in another way.' } } };
   }
 }
