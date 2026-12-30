@@ -103,13 +103,9 @@
 <section class="chat" id="chat" role="dialog" aria-label="Ask the coach" hidden>
   <header><h2>Ask the coach</h2><button type="button" id="chatClose" aria-label="Close the chat">×</button></header>
   <div class="chat-log" id="chatLog" aria-live="polite">
-    <div class="msg coach"><p>Ask me about a player, your team, a transfer or a chip, in any language. I can also run the app for you.</p></div>
+    <div class="msg coach"><p id="chatHello"></p></div>
   </div>
-  <div class="ideas" id="chatIdeas">
-    <button type="button">Who should be my captain?</button>
-    <button type="button">Compare Haaland and Isak</button>
-    <button type="button">Best midfielders under £7m</button>
-  </div>
+  <div class="ideas" id="chatIdeas"></div>
   <form id="chatForm">
     <label class="sr" for="chatInput">Your question</label>
     <input id="chatInput" maxlength="800" autocomplete="off" placeholder="Your question">

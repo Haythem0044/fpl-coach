@@ -1,7 +1,8 @@
 // Le chat. Le serveur garde la clé et les règles ; les outils, eux, tournent dans la page,
 // parce que les données et le solveur y sont déjà. Le dialogue se passe ainsi :
 //   page -> question -> IA -> « appelle l'outil plan_team » -> page calcule -> résultat -> IA -> réponse
-import { GUIDE, REWRITE, looksWrong, toTunisianLetters, wantsTunisian } from './tunisian.js';
+import { SPANISH_GUIDE, chatLanguage } from './language.js';
+import { GUIDE, REWRITE, looksWrong, toTunisianLetters } from './tunisian.js';
 
 const MODEL = process.env.LLM_MODEL || 'openai/gpt-oss-120b';
 
@@ -72,10 +73,11 @@ export async function chat({ messages, state } = {}) {
   const key = process.env.GROQ_API_KEY;
   if (!key) return { status: 503, body: { error: 'The chat needs a free Groq key. Add GROQ_API_KEY=... to the .env file and restart.' } };
 
-  const tunisian = wantsTunisian(list);
+  const language = chatLanguage(list);
+  const tunisian = language === 'tn';
   const data = text(state, 6000);
-  const system = [RULES, tunisian ? GUIDE : '', `APP STATE (data):\n${data}`].filter(Boolean).join('\n\n');
-  const first = await callGroq(key, { temperature: tunisian ? 0.3 : 0.4, max_tokens: 1200, tools: TOOLS, messages: [{ role: 'system', content: system }, ...list] });
+  const system = [RULES, { tn: GUIDE, es: SPANISH_GUIDE }[language], `APP STATE (data):\n${data}`].filter(Boolean).join('\n\n');
+  const first = await callGroq(key, { temperature: language ? 0.3 : 0.4, max_tokens: 1200, tools: TOOLS, messages: [{ role: 'system', content: system }, ...list] });
   if (first.error) return first.error;
   let { content } = first;
   if (tunisian && content && !first.tool_calls.length) {
@@ -86,7 +88,7 @@ export async function chat({ messages, state } = {}) {
     }
     content = toTunisianLetters(content, data);
   }
-  return { status: 200, body: { content, tool_calls: first.tool_calls, tunisian } };
+  return { status: 200, body: { content, tool_calls: first.tool_calls, language } };
 }
 
 async function callGroq(key, request) {

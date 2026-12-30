@@ -9,7 +9,7 @@
 - **Best squad**: the strongest 15 players for £100m over the next 1, 3 or 5 gameweeks
 - **Build around my picks**: choose any number of players and a budget, and get 20 different teams, ranked from strongest to weakest, completed by the solver, for the most points, the most danger or the safest choice
 - **My team**: enter a team ID to get the lineup and captain of every coming gameweek, the transfers to make, and the best week for each chip (Free Hit, Bench Boost, Triple Captain, Wildcard)
-- **Ask the coach**: a chat that understands any language and can use the app itself (search players, compare them, plan transfers and chips, build teams)
+- **Ask the coach**: a chat in any language, tuned for Spanish and Tunisian Arabic in Latin letters, that can use the app itself (search players, compare them, plan transfers and chips, build teams)
 - **Matches**: results of every gameweek and the matches still to play, with kick-off in your time zone
 - **Why**: click a player to see where the points come from (playing time, goals, assists, clean sheets, defensive actions, bonus) and the prediction for each match
 

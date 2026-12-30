@@ -6,14 +6,8 @@ const WORDS = /(?:^|[^a-z0-9])(chniya|chnowa|chneya|chkoun|kifech|kifach|3lech|a
 // a7sen, 3andi, mta3 (mais pas 7m, 9th, GW19 ni 4-4-2)
 const DIGIT_WORD = /[a-z][3579][a-z]|(?:^|\s)[3579](?!st\b|nd\b|rd\b|th\b)[a-z]{2,}|[a-z]{2,}[3579](?=$|[\s?!.,])/i;
 
-export function wantsTunisian(messages) {
-  const said = messages.filter((m) => m.role === 'user').map((m) => m.content.replace(/\b(?:gw|j)\d+\b/gi, ' '));
-  const is = (t) => WORDS.test(` ${t} `) || DIGIT_WORD.test(t);
-  const last = said.at(-1) || '';
-  if (is(last)) return true;
-  // Réponse très courte (« ok », « Saka ? ») : on garde la langue d'avant
-  return last.split(/\s+/).filter(Boolean).length <= 3 && said.slice(-4, -1).some(is);
-}
+export const isTunisian = (text) => WORDS.test(` ${text.replace(/\b(?:gw|j)\d+\b/gi, ' ')} `) || DIGIT_WORD.test(text.replace(/\b(?:gw|j)\d+\b/gi, ' '));
+export const hasDigitWords = (text) => DIGIT_WORD.test(text);
 
 export const GUIDE = `LANGUAGE: the user writes Tunisian Arabic (Derja) in Latin letters. Answer in TUNISIAN, the everyday language of Tunis, as a friend who knows football would write it on a phone.
 Spelling: only plain Latin letters a-z and the digits 3 (ع), 7 (ح), 9 (ق). Write ch, gh, kh, dh, th, ou. NEVER use Arabic letters, NEVER use special letters such as ḥ ʿ š ṣ ṭ q̣.
