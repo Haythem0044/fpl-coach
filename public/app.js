@@ -46,14 +46,14 @@ function playerButton(p) {
   const shirt = el('span', 'shirt');
   shirt.innerHTML = SHIRT;
   shirt.append(el('b', '', one(p.next)));
-  b.append(shirt, el('span', 'name', p.name), el('span', 'match', nextMatch(p)));
+  b.append(shirt, el('span', 'name', p.name), el('span', 'match', nextMatch(p)), el('span', 'price', money(p.cost)));
   const role = p === view.lineup.captain ? 'C' : p === view.lineup.vice ? 'V' : null;
   if (role) b.append(el('span', 'badge', role));
   if (role === 'C') b.classList.add('captain');
   if (view.transfers.some((t) => t.in.id === p.id) && view.chip !== 'freehit' && view.week >= view.firstWeek) b.append(el('span', 'badge new', 'New'));
   if (view.mode === 'build' && chosen.some((c) => c.id === p.id)) b.append(el('span', 'badge new', 'Pick'));
   if (p.available < 1) b.classList.add('doubt');
-  b.setAttribute('aria-label', `${p.name}, ${one(p.next)} expected points, ${nextMatch(p)}${role === 'C' ? ', captain' : role === 'V' ? ', vice-captain' : ''}`);
+  b.setAttribute('aria-label', `${p.name}, ${one(p.next)} expected points, ${money(p.cost)}, ${nextMatch(p)}${role === 'C' ? ', captain' : role === 'V' ? ', vice-captain' : ''}`);
   b.addEventListener('click', () => { showPlayer(p); if (matchMedia('(max-width: 900px)').matches) $('detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
   return b;
 }
