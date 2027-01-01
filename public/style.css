@@ -141,6 +141,12 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .player .name { display: block; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player .match { display: block; font-size: 14.5px; color: #dfe6ff; }
 .player .price { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 99px; background: rgb(4 12 60 / .5); font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.edit { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.edit[hidden] { display: none; }
+.edit > label, .edit .search { max-width: 100%; }
+.mine .edit select, .mine .edit input { max-width: 100%; }
+@media (max-width: 500px) { .edit > label, .edit .search { flex-basis: 100%; } .mine .edit > label { white-space: normal; } .mine .edit select, .mine .edit input { display: block; width: 100%; margin: 4px 0 0; } .edit .found { left: 0; right: auto; } }
+.edit > .help, .edit .chips { flex-basis: 100%; }
 .badge { position: absolute; top: 0; left: calc(50% + 22px); padding: 1px 6px; border-radius: 4px; background: var(--band); color: #101a3f; font-size: 13px; font-weight: 800; }
 .badge.new { background: #fff; color: var(--pitch); left: auto; right: calc(50% + 20px); }
 .doubt .shirt { opacity: .6; }

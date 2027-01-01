@@ -32,14 +32,33 @@ export const normalizeFixture = (f) => ({
   homeGoals: f.team_h_score, awayGoals: f.team_a_score, finished: !!(f.finished || f.finished_provisional), started: !!f.started,
 });
 
+// Qui a joué pendant les 3 dernières journées terminées ? Une demande par journée.
+async function addLastGames(players, fixtures) {
+  const weeks = [...new Set(fixtures.map((f) => f.week).filter(Boolean))]
+    .filter((w) => fixtures.filter((f) => f.week === w).every((f) => f.finished))
+    .sort((a, b) => a - b).slice(-3);
+  let lives;
+  try { lives = await Promise.all(weeks.map((w) => get(`event/${w}/live/`))); } catch { return; } // sans elles, la forme suffit
+  const stats = lives.map((l) => new Map(l.elements.map((e) => [e.id, e.stats])));
+  if (!stats.length || stats.some((m) => ![...m.values()].some((x) => num(x.minutes) > 0))) return; // réponse vide : on n'y croit pas
+  for (const p of players) {
+    const games = fixtures.filter((f) => weeks.includes(f.week) && (f.home === p.team || f.away === p.team)).length;
+    const sum = (k) => stats.reduce((s, m) => s + num(m.get(p.id)?.[k]), 0);
+    p.last = { games, starts: sum('starts'), minutes: sum('minutes') };
+  }
+}
+
 export async function loadLeague() {
   const [main, fixtures] = await Promise.all([get('bootstrap-static/'), get('fixtures/')]);
   const next = main.events.find((e) => e.is_next);
   if (!next) throw new Error('The season is over. FPL Coach will be back for the first gameweek.');
+  const players = main.elements.filter((e) => num(e.element_type) <= 4).map(normalizePlayer);
+  const games = fixtures.map(normalizeFixture);
+  await addLastGames(players, games);
   return {
-    players: main.elements.filter((e) => num(e.element_type) <= 4).map(normalizePlayer),
+    players,
     teams: Object.fromEntries(main.teams.map((t) => [t.id, { id: t.id, name: t.name, short: t.short_name }])),
-    fixtures: fixtures.map(normalizeFixture),
+    fixtures: games,
     next: { week: next.id, deadline: next.deadline_time },
     last: main.events.filter((e) => e.is_current || e.finished).at(-1)?.id || null,
     lastWeek: main.events.at(-1).id,

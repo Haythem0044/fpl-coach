@@ -53,15 +53,22 @@ export function positionAverages(players) {
   return out;
 }
 
-const KEEP = 0.6; // réglé avec l'examen (exam/run.js) : 0,6 donne les meilleurs résultats
+// Réglés avec l'examen (exam/run.js). p.last = les 3 dernières journées ; sans elles, on regarde la forme.
+const KEEP = 0.6;
+const LAST = 0.5; // poids des derniers matchs face à toute la saison
 function playingTime(p, games) {
   if (!games) return { start: 0, share: 0, any: 0 };
   // Un match fictif de 45 minutes évite les certitudes (0 % ou 100 %)
-  const start = Math.min(1, (p.starts + 0.3) / (games + 0.6));
-  const share = Math.min(1, p.minutes / (games * 90));
-  // La forme (moyenne des 30 derniers jours) montre qui a perdu ou gagné sa place récemment
+  let start = Math.min(1, (p.starts + 0.3) / (games + 0.6));
+  let share = Math.min(1, p.minutes / (games * 90));
+  // Les derniers matchs montrent qui a perdu ou gagné sa place
+  if (p.last?.games) {
+    start = (1 - LAST) * start + LAST * Math.min(1, (p.last.starts + 0.3) / (p.last.games + 0.6));
+    share = (1 - LAST) * share + LAST * Math.min(1, p.last.minutes / (p.last.games * 90));
+  }
+  // Sinon, la forme (moyenne des 30 derniers jours) sert d'indice
   const usual = p.total / games;
-  const recent = usual > 0.5 && p.form != null ? Math.min(1.25, Math.max(0.5, KEEP + (1 - KEEP) * (p.form / usual))) : 1;
+  const recent = !p.last?.games && usual > 0.5 && p.form != null ? Math.min(1.25, Math.max(0.5, KEEP + (1 - KEEP) * (p.form / usual))) : 1;
   const s = Math.min(0.97, start * recent), m = Math.min(0.97, share * recent);
   return { start: s, share: m, any: Math.min(1, s + Math.max(0, m - s * 0.9) * 3) };
 }

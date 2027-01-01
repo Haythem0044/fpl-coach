@@ -11,7 +11,7 @@ app.post('/chat', express.json({ limit: '80kb' }), async (req, res) => {
 });
 
 // FPL refuse les appels directs du navigateur (CORS) : on les relaie, avec une petite mémoire de 5 minutes
-const ALLOWED = /^(bootstrap-static|fixtures|entry\/\d+(\/history)?|entry\/\d+\/event\/\d+\/picks)\/$/;
+const ALLOWED = /^(bootstrap-static|fixtures|entry\/\d+(\/history)?|entry\/\d+\/event\/\d+\/picks|event\/\d+\/live)\/$/;
 const cache = new Map();
 app.use('/fpl', async (req, res) => {
   const path = req.path.slice(1);

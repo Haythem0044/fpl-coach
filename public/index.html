@@ -60,10 +60,20 @@
     <div class="mine" id="mine" hidden>
       <label>Team ID <input id="teamId" inputmode="numeric" autocomplete="off" placeholder="1234567"></label>
       <label>Free transfers
-        <select id="transfers"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+        <select id="transfers"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
       </label>
       <button class="primary">Plan my team</button>
       <p class="help">On the FPL site, open Points. The number in the address after /entry/ is your team ID.</p>
+      <div class="edit" id="edit" hidden>
+        <p class="help">Made a transfer in the official game? FPL hides it until the deadline, so add it here.</p>
+        <label>Player out <select id="editOut"></select></label>
+        <div class="search">
+          <label for="editIn">Player in</label>
+          <input id="editIn" autocomplete="off" spellcheck="false" placeholder="Name or club">
+          <div class="found" id="editFound" hidden></div>
+        </div>
+        <div class="chips" id="editDone"></div>
+      </div>
     </div>
   </form>
 

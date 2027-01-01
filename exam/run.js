@@ -66,6 +66,12 @@ for (let week = FIRST_WEEK; week <= lastWeek; week++) {
     if (start - Date.parse(r.kickoff_time) <= 30 * 864e5) p.recent.push(Number(r.total_points));
   }
   const list = [...players.values()].filter((p) => p.real != null && p.team);
+  // Les 3 dernières journées, comme dans l'application
+  for (const p of list) {
+    const rows = history.filter((r) => r.element === String(p.id) && Number(r.GW) < week && Number(r.GW) >= week - 3);
+    const sum = (k) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+    p.last = { games: rows.length, starts: sum('starts'), minutes: sum('minutes') };
+  }
   for (const p of list) {
     p.form = p.recent.length ? p.recent.reduce((a, b) => a + b, 0) / p.recent.length : 0;
     p.average = p.played ? p.total / p.played : 0;

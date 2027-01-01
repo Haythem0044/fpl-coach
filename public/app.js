@@ -93,6 +93,7 @@ function drawMoves() {
   const n = view.lasting.length;
   const list = view.transfers;
   box.replaceChildren(el('h2', '', list.length ? plural(list.length, 'transfer') : 'Keep your team'));
+  if (!list.length && $('transfers').value === '0') return box.append(el('p', '', 'You have no free transfer left, so the app keeps your 15 players.'));
   if (!list.length) return box.append(el('p', '', `No transfer gives you more points over ${plural(n, 'gameweek')}. Save it for next week.`));
   if (view.wait) box.append(el('p', '', `Make them for gameweek ${view.firstWeek}, after the gameweek ${view.firstWeek - 1} deadline.${view.wait === 'freehit' ? ' The Free Hit does not use your transfers.' : ' The Wildcard makes them free.'}`));
   for (const t of list) {
@@ -264,6 +265,95 @@ function drawTeams() {
   }));
 }
 
+// ---------------- Transferts faits dans le jeu, que FPL ne montre pas avant la date limite ----------------
+// Gardés dans le navigateur pour cette équipe et cette journée seulement
+const editKey = () => `edits-${myTeam.id || 'link'}-${league.next.week}`;
+let edits = [];      // [[sorti, entré]]
+let loaded = null;   // l'équipe telle que FPL la donne
+
+function applyEdits() {
+  const byId = new Map(league.players.map((p) => [p.id, p]));
+  let squad = [...loaded.squad], bank = loaded.bank;
+  for (const [out, into] of edits) {
+    if (!squad.includes(out) || squad.includes(into) || !byId.has(into)) continue;
+    squad = squad.map((id) => (id === out ? into : id));
+    // Prix du jour : FPL peut payer un peu moins à la vente
+    bank = Math.max(0, bank + byId.get(out).cost - byId.get(into).cost);
+  }
+  myTeam = { ...loaded, squad, bank };
+  drawEdit();
+}
+
+// Après le chargement d'une équipe : on remet les changements déjà notés
+function useTeam(team) {
+  loaded = team;
+  myTeam = team;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(editKey())); } catch {}
+  edits = saved?.edits || [];
+  if (saved) $('transfers').value = saved.transfers;
+  applyEdits();
+}
+
+function drawEdit() {
+  const byId = new Map(league.players.map((p) => [p.id, p]));
+  $('edit').hidden = false;
+  const own = myTeam.squad.map((id) => byId.get(id)).filter(Boolean).sort((a, b) => a.pos - b.pos || b.cost - a.cost);
+  $('editOut').replaceChildren(...own.map((p) => { const o = el('option', '', `${p.name} (${SHORT[p.pos]})`); o.value = p.id; return o; }));
+  const undo = el('button', 'plain', 'Undo my changes');
+  undo.type = 'button';
+  undo.addEventListener('click', () => {
+    $('transfers').value = Math.min(5, Number($('transfers').value) + edits.length);
+    edits = [];
+    changed();
+  });
+  $('editDone').replaceChildren(...(edits.length ? [
+    el('p', 'help', `${edits.map(([o, i]) => `${byId.get(o)?.name} → ${byId.get(i)?.name}`).join(', ')}. Check the number of free transfers you have left.`), undo] : []));
+}
+
+async function changed() {
+  try { localStorage.setItem(editKey(), JSON.stringify({ edits, transfers: $('transfers').value })); } catch {}
+  applyEdits();
+  await compute();
+  checkUrgent();
+}
+
+function replacePlayer(into) {
+  const byId = new Map(league.players.map((p) => [p.id, p]));
+  const out = byId.get(Number($('editOut').value));
+  if (into.pos !== out.pos) return status(`Pick one of the ${POSITIONS[out.pos]}: ${out.name} is one.`, true);
+  const rest = myTeam.squad.filter((id) => id !== out.id).map((id) => byId.get(id)).filter(Boolean);
+  const problem = cannotAdd(into, rest, { positions: POSITIONS, clubs: league.teams });
+  if (problem) return status(problem, true);
+  edits.push([out.id, into.id]);
+  $('transfers').value = Math.max(0, Number($('transfers').value) - 1);
+  $('editIn').value = '';
+  searchIn();
+  changed();
+}
+
+function searchIn() {
+  const words = plain($('editIn').value).split(/\s+/).filter(Boolean);
+  const pos = league.players.find((p) => p.id === Number($('editOut').value))?.pos;
+  const list = !words.length ? [] : league.players
+    .filter((p) => p.selectable && p.pos === pos && !myTeam.squad.includes(p.id)
+      && words.every((w) => plain(`${p.fullName} ${p.name} ${league.teams[p.team].name} ${league.teams[p.team].short}`).includes(w)))
+    .sort((a, b) => b.total - a.total).slice(0, 8);
+  $('editFound').hidden = !words.length;
+  $('editFound').replaceChildren(...(list.length ? list.map((p) => {
+    const b = el('button', '', el('strong', '', p.name), el('span', '', `${league.teams[p.team].short} ${SHORT[p.pos]}`), el('span', 'right', money(p.cost)));
+    b.type = 'button';
+    b.addEventListener('click', () => replacePlayer(p));
+    return b;
+  }) : [el('p', '', 'No player found in this position.')]));
+}
+$('editIn').addEventListener('input', searchIn);
+$('editOut').addEventListener('change', searchIn);
+$('editIn').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('editFound').querySelector('button')?.click(); }
+  if (e.key === 'Escape') { $('editIn').value = ''; searchIn(); }
+});
+
 // ---------------- Matchs : résultats et programme ----------------
 let shownWeek = 1;
 
@@ -386,7 +476,7 @@ $('form').addEventListener('submit', async (e) => {
   button.disabled = true;
   status('Loading your team.');
   try {
-    myTeam = await loadTeam(id, league.last);
+    useTeam(await loadTeam(id, league.last));
     history.replaceState(null, '', location.pathname);
     $('teamId').value = id;
     try { localStorage.setItem('team', id); } catch {}
@@ -541,10 +631,11 @@ async function start() {
     drawMatches();
     try { plan = JSON.parse(localStorage.getItem('plan') || '{}') || {}; } catch {}
     const params = new URLSearchParams(location.search);
-    myTeam = teamFromUrl(params, league.players);
-    if (myTeam) {
+    const linked = teamFromUrl(params, league.players);
+    if (linked) {
       document.querySelector('[name=mode][value=mine]').checked = true;
       if (/^[1-5]$/.test(params.get('transfers') || '')) $('transfers').value = params.get('transfers');
+      useTeam(linked);
     }
     const coach = startChat({ tools: makeTools({ league, forecast, ...commands }), confirms, getState: chatState });
     checkUrgent = () => coach.alerts(urgentThings());
