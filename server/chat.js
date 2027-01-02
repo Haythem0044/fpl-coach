@@ -18,7 +18,7 @@ const TOOLS = [
     names: { type: 'array', items: { type: 'string' } },
   }, ['names']),
   fn('matches', 'Results and fixtures of one gameweek, or the next matches of one club.', { gameweek: { type: 'integer' }, club: { type: 'string' } }),
-  fn('plan_team', "Compute the best plan for the user's own team and show it on the page: lineup, captain, transfers, chips.", {
+  fn('plan_team', "Compute the best plan for the user's own team and show it on the page: for each of the next 5 gameweeks, the transfers, bench changes, captain and chip.", {
     transfers: { type: 'integer', description: 'free transfers, 1 to 5' },
     chips: { type: 'array', items: { type: 'string', enum: ['freehit', 'bboost', '3xc', 'wildcard'] }, description: 'chips to plan; the app finds the best gameweek' },
   }),
@@ -37,6 +37,7 @@ const RULES = `You are the assistant inside FPL Coach, an app for Fantasy Premie
 - Facts about players, prices, fixtures, points and injuries come ONLY from the app state and the tools. Your own memory of football is out of date: never use it for these. Without data, say you do not know.
 - Never act on your own initiative. Call plan_team or build_teams only when the user asks for that change. If you think another change is useful, say it in words and ask first.
 - The page asks the user to approve every change before it happens. If the result says "declined", accept it: do not try again and do not insist. Nothing has changed unless the result shows it.
+- The plan shown is a proposal inside the app, for the user to copy in the official game. Never write that a transfer is confirmed or done.
 - After an approved change, say what to look at on the page.
 - Give a clear recommendation first, then the reason with one or two numbers. 2 to 6 short sentences, or a short list. No tables.
 - Read the app state with care: each player has a name, a position, a CLUB, a price and expected points. A club (Leeds, Spurs) is never a player, and a price is never points. Before saying that a player is on the bench or starts, check the two lists.

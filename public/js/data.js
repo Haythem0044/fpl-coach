@@ -13,6 +13,15 @@ async function get(path, notFound) {
 
 const num = (v) => Number(v) || 0;
 
+// « Knee injury - Expected back 3 Jan » ou « Suspended until 9 Jan » : la date de retour, sinon null
+export function returnDate(news, now = new Date()) {
+  const m = /(?:back|until)\s+(\d{1,2})\s+([A-Z][a-z]{2})/.exec(news || '');
+  const month = m && ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(m[2]);
+  if (!m || month < 0) return null;
+  const year = now.getUTCFullYear() + (month - now.getUTCMonth() < -6 ? 1 : month - now.getUTCMonth() > 6 ? -1 : 0);
+  return Date.UTC(year, month, Number(m[1]));
+}
+
 export function normalizePlayer(e) {
   const chance = e.chance_of_playing_next_round;
   return {
@@ -23,7 +32,7 @@ export function normalizePlayer(e) {
     // u = parti du club, n = pas disponible pour ce match
     available: ['u', 'n'].includes(e.status) ? 0 : chance == null || chance === '' || chance === 'None' ? 1 : num(chance) / 100,
     selectable: e.status !== 'u' && e.can_select !== false && e.removed !== true,
-    news: e.news || '',
+    news: e.news || '', back: returnDate(e.news),
   };
 }
 

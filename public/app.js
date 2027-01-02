@@ -50,11 +50,11 @@ function playerButton(p) {
   const role = p === view.lineup.captain ? 'C' : p === view.lineup.vice ? 'V' : null;
   if (role) b.append(el('span', 'badge', role));
   if (role === 'C') b.classList.add('captain');
-  if (view.transfers.some((t) => t.in.id === p.id) && view.chip !== 'freehit' && view.week >= view.firstWeek) b.append(el('span', 'badge new', 'New'));
+  if (view.transfers.some((t) => t.in.id === p.id) && view.chip !== 'freehit') b.append(el('span', 'badge new', 'New'));
   if (view.mode === 'build' && chosen.some((c) => c.id === p.id)) b.append(el('span', 'badge new', 'Pick'));
   if (p.available < 1) b.classList.add('doubt');
   b.setAttribute('aria-label', `${p.name}, ${one(p.next)} expected points, ${money(p.cost)}, ${nextMatch(p)}${role === 'C' ? ', captain' : role === 'V' ? ', vice-captain' : ''}`);
-  b.addEventListener('click', () => { showPlayer(p); if (matchMedia('(max-width: 900px)').matches) $('detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+  b.addEventListener('click', () => { showPlayer(p); $('detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
   return b;
 }
 
@@ -75,6 +75,7 @@ function draw() {
   for (const pos of [1, 2, 3, 4]) $('pitch').append(el('div', 'row', ...lineup.eleven.filter((p) => p.pos === pos).map(playerButton)));
   $('bench').replaceChildren(...lineup.bench.map(playerButton));
   drawMoves();
+  drawForm();
   const options = [...lineup.eleven].sort((a, b) => b.next - a.next).slice(0, 5);
   $('captains').replaceChildren(el('h2', '', 'Captain options'), ...options.map((p) => {
     const b = el('button', 'pick', el('strong', '', p.name), el('span', '', nextMatch(p)), el('b', '', one(p.next * 2)));
@@ -86,25 +87,55 @@ function draw() {
   $('result').hidden = false;
 }
 
+const names = (list) => list.map((p) => p.name).join(', ');
+
+// Le plan complet : pour chaque journée, les transferts, le banc et le capitaine
 function drawMoves() {
   const box = $('moves');
   box.hidden = view.mode !== 'mine';
   if (box.hidden) return;
-  const n = view.lasting.length;
-  const list = view.transfers;
-  box.replaceChildren(el('h2', '', list.length ? plural(list.length, 'transfer') : 'Keep your team'));
-  if (!list.length && $('transfers').value === '0') return box.append(el('p', '', 'You have no free transfer left, so the app keeps your 15 players.'));
-  if (!list.length) return box.append(el('p', '', `No transfer gives you more points over ${plural(n, 'gameweek')}. Save it for next week.`));
-  if (view.wait) box.append(el('p', '', `Make them for gameweek ${view.firstWeek}, after the gameweek ${view.firstWeek - 1} deadline.${view.wait === 'freehit' ? ' The Free Hit does not use your transfers.' : ' The Wildcard makes them free.'}`));
-  for (const t of list) {
-    box.append(el('div', 'swap',
-      el('strong', '', `${t.out.name} → ${t.in.name}`), el('span', 'gain', `${t.gain >= 0 ? '+' : '−'}${one(Math.abs(t.gain))}`),
-      el('small', '', reason(t))));
+  const n = view.views.length;
+  const count = view.views.reduce((s, v) => s + v.transfers.length, 0);
+  const gain = view.views.reduce((s, v) => s + v.lineup.total, 0) - view.without;
+  box.replaceChildren(el('h2', '', n === 1 ? 'Your plan' : `Your ${n}-week plan`), el('p', '', count
+    ? `${plural(count, 'transfer')}, about ${one(gain)} more points than with your team today. No points lost for extra transfers.`
+    : 'No transfer is worth it in these weeks. Your team is already well placed.'));
+  view.views.forEach((v, i) => {
+    const step = el('div', v.week === view.week ? 'step now' : 'step', el('h3', '', `Gameweek ${v.week}`, el('small', '', v.chip ? CHIPS[v.chip].name : plural(v.free, 'free transfer'))));
+    for (const t of v.transfers) {
+      step.append(el('div', 'swap', el('strong', '', `${t.out.name} → ${t.in.name}`),
+        el('span', 'gain', `${t.gain >= 0 ? '+' : '−'}${one(Math.abs(t.gain))}`), el('small', '', reason(t))));
+    }
+    if (!v.transfers.length && v.chip !== 'freehit') step.append(el('p', '', v.free ? `No transfer. ${v.free < 5 ? 'Save it for later.' : 'You have the maximum of 5.'}` : 'No free transfer this week.'));
+    if (v.fromBench.length) step.append(el('p', '', `From the bench: ${names(v.fromBench)}.`));
+    if (v.toBench.length) step.append(el('p', '', `To the bench: ${names(v.toBench)}.`));
+    if (!i) step.append(el('p', '', `Bench: ${names(v.lineup.bench)}.`));
+    step.append(el('p', '', `Captain: ${v.lineup.captain.name}.`));
+    box.append(step);
+  });
+  box.append(el('p', 'help', 'Do only this week\'s moves now. Come back before each deadline: injuries and results change the plan.'));
+}
+
+// Points attendus à partir de la semaine affichée
+const ahead = (p) => p.games.reduce((s, g) => s + (g.fixture.week >= view.week ? g.total : 0), 0);
+const moneyLeft = () => view.budget - view.squad.reduce((s, p) => s + p.cost, 0);
+const fits = (into, out) => into.pos === out.pos && into.cost <= out.cost + moneyLeft()
+  && view.squad.filter((p) => p.id !== out.id && p.team === into.team).length < 3;
+const buyable = () => view.pool.filter((p) => p.selectable && p.available >= 0.75 && !view.squad.some((q) => q.id === p.id));
+
+// Les joueurs en forme que l'équipe n'a pas, et ce qu'ils rapporteraient vraiment
+function drawForm() {
+  const box = $('inForm');
+  box.hidden = view.mode !== 'mine' || view.chip === 'freehit';
+  if (box.hidden) return;
+  const list = buyable().filter((x) => x.form >= 3).sort((a, b) => b.form - a.form).slice(0, 5);
+  box.replaceChildren(el('h2', '', 'Players in form'), el('p', '', list.length ? 'Best average over the last 30 days, not in your team.' : 'Nobody outside your team is in great form now.'));
+  for (const p of list) {
+    const swap = view.squad.filter((q) => fits(p, q)).sort((a, b) => ahead(a) - ahead(b))[0];
+    const gain = swap ? ahead(p) - ahead(swap) : null;
+    box.append(el('div', 'swap', el('strong', '', p.name), el('span', gain > 0 ? 'gain' : '', gain == null ? '' : `${gain >= 0 ? '+' : '−'}${one(Math.abs(gain))}`),
+      el('small', '', `${league.teams[p.team].short}, ${money(p.cost)}, ${one(p.form)} points per match lately. ${!swap ? 'Too expensive for your team now.' : gain > 0 ? `In for ${swap.name}.` : `${swap.name} should still score more.`}`)));
   }
-  const gain = view.gain;
-  box.append(el('p', '', gain < 1.5 * list.length
-    ? `The gain for your team is small: ${one(gain)} points over ${plural(n, 'gameweek')}. Saving the transfer is a good option too.`
-    : `Your team should score about ${one(gain)} more points over ${plural(n, 'gameweek')}, captain included.`));
 }
 
 // Une semaine = un onglet, avec le chip prévu
@@ -173,6 +204,13 @@ function showPlayer(p) {
     b.type = 'button';
     b.addEventListener('click', () => { if (kept) removePick(p.id); else addPick(p.id); showPlayer(p); });
     box.append(b);
+  }
+  if (view.mode === 'mine' && view.chip !== 'freehit' && view.squad.some((q) => q.id === p.id)) {
+    const others = buyable().filter((q) => fits(q, p)).sort((a, b) => ahead(b) - ahead(a)).slice(0, 3);
+    box.append(el('p', '', others.length ? `If you lose ${p.name}, best replacements for your money:` : `No replacement fits your money.`));
+    for (const q of others) {
+      box.append(el('div', 'swap', el('strong', '', q.name), el('span', '', one(ahead(q))), el('small', '', `${league.teams[q.team].short}, ${money(q.cost)}. ${p.name}: ${one(ahead(p))} points, ${money(p.cost)}.`)));
+    }
   }
   const parts = average(p);
   const max = Math.max(1, ...Object.values(parts).map(Math.abs));
@@ -439,13 +477,14 @@ async function compute(find = false) {
       const budget = myTeam.bank + current.reduce((s, p) => s + p.cost, 0);
       const chips = openChips(league.chips, myTeam.used, ahead);
       for (const key of Object.keys(plan)) if (!chips.some((c) => c.key === key)) delete plan[key];
-      // Un chip prévu plus loin que la période choisie : on regarde assez loin pour le voir
-      const span = Object.keys(plan).length ? ahead : weeks;
-      const out = await planTeam(pool, {
-        squad: current, budget, transfers: Number($('transfers').value), weeks: span, plan,
-        chips: chips.map((c) => ({ ...c, weeks: c.weeks.filter((w) => span.includes(w)) })).filter((c) => c.weeks.length),
-      });
-      result = { ...out, ...out.views[0], transfers: listTransfers(current, out.squad), budget, planWeeks: span };
+      status(`Planning ${plural(ahead.length, 'gameweek')}. This can take a few seconds.`);
+      await new Promise((r) => setTimeout(r, 30)); // laisse la page afficher le message
+      const out = await planTeam(pool, { squad: current, budget, transfers: Number($('transfers').value), weeks: ahead, plan, chips });
+      // On décide toujours sur 5 semaines, même si on en montre moins. Un chip prévu reste visible.
+      const shown = Object.keys(plan).length ? ahead : weeks;
+      const views = out.views.slice(0, shown.length);
+      if (shown.length < ahead.length) out.without = shown.reduce((s, w) => s + planTotal(current, [w]), 0);
+      result = { ...out, views, ...views[0], pool, budget, planWeeks: shown };
     }
     if (id !== run) return;
     view = { week, chip: null, lineup: result.lineup || bestLineup(result.squad), ...result, mode: kind };
@@ -506,7 +545,7 @@ function describeView() {
   const lines = [`Screen: ${$('title').textContent}. GW${view.week}: ${one(l.total)} expected points, ${l.formation}, captain ${l.captain.name}, vice ${l.vice.name}.`,
     `STARTERS (11): ${l.eleven.map(brief).join('; ')}.`, `BENCH (4): ${l.bench.map(brief).join('; ')}.`];
   if (view.mode === 'mine') {
-    lines.push(`Suggested transfers: ${view.transfers.map((t) => `${t.out.name} out, ${t.in.name} in (+${one(t.gain)})`).join('; ') || 'none'}. Money left: ${money(view.budget - view.squad.reduce((s, p) => s + p.cost, 0))}.`);
+    lines.push(`Plan by week: ${view.views.map((v) => `GW${v.week}: ${v.transfers.map((t) => `${t.out.name} out, ${t.in.name} in (+${one(t.gain)})`).join(', ') || 'no transfer'}, captain ${v.lineup.captain.name}${v.toBench.length ? `, to the bench ${names(v.toBench)}` : ''}`).join('; ')}. Money left: ${money(moneyLeft())}.`);
     lines.push(`Weeks: ${view.views.map((v) => `GW${v.week} ${one(v.lineup.total)}${v.chip ? ` with ${CHIPS[v.chip].name}` : ''}`).join(', ')}.`);
     lines.push(`Chips available: ${view.advice.map((a) => `${CHIPS[a.name].name} (GW${a.start}-${a.stop}${a.planned ? `, planned GW${a.planned}` : a.best ? `, best GW${a.best.week}${a.best.gain != null ? ` +${one(a.best.gain)}` : ''}` : ''})`).join('; ')}.`);
   }

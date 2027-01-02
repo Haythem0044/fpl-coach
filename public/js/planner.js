@@ -1,5 +1,6 @@
 // Plan des prochaines journées pour une équipe existante : transferts, chips, et le 11 de chaque semaine.
-import { bestLineup, bestSquad } from './optimizer.js';
+import { bestLineup, bestSquad, listTransfers } from './optimizer.js';
+import { planSeason } from './season.js';
 
 export const CHIPS = {
   freehit: { name: 'Free Hit', about: 'A new squad for one gameweek, then your team comes back.' },
@@ -94,10 +95,27 @@ export async function planTeam(players, { squad, budget, transfers, weeks, chips
     if (best) put(c, best.w);
   }
 
+  // Les chips sont placés : maintenant, le plan semaine par semaine (quel transfert, et quand)
+  const chips5 = Object.fromEntries([...chosen].map(([w, c]) => [w, c.name]));
+  const steps = await planSeason(players, { squad, budget, free: transfers, weeks, chips: chips5 });
+  const own = new Map(steps.map((s) => [s.week, s.squad]));
   const views = [];
-  for (const week of weeks) {
-    const chip = chosen.get(week)?.name || null;
-    views.push(weekView(chip === 'freehit' ? await freeHit(week) : wildcard && week < wildcard ? squad : finalSquad, week, chip));
+  let before15 = squad, lineupBefore = null, without = 0;
+  for (const step of steps) {
+    const chip = chips5[step.week] || null;
+    const view = weekView(chip === 'freehit' ? await freeHit(step.week) : step.squad, step.week, chip);
+    // Points des semaines qui restent, pour dire ce que rapporte chaque transfert
+    const rest = (p) => ({ ...p, points: p.games.reduce((t, g) => t + (g.fixture.week >= step.week ? g.total : 0), 0) });
+    const moves = listTransfers(before15.map(rest), step.squad.map(rest));
+    const names = new Set(view.lineup.eleven.map((p) => p.id));
+    const had = (p) => before15.some((q) => q.id === p.id);
+    const stays = (p) => step.squad.some((q) => q.id === p.id);
+    const fromBench = lineupBefore && chip !== 'freehit' ? view.lineup.eleven.filter((p) => !lineupBefore.has(p.id) && had(p)) : [];
+    const toBench = lineupBefore && chip !== 'freehit' ? step.squad.filter((p) => lineupBefore.has(p.id) && !names.has(p.id) && stays(p)) : [];
+    views.push({ ...view, free: step.free, transfers: moves, fromBench, toBench });
+    without += chip === 'freehit' ? view.lineup.total : weekView(squad, step.week, chip).lineup.total;
+    before15 = step.squad;
+    if (chip !== 'freehit') lineupBefore = names;
   }
 
   // Ce que chaque chip rapporterait, pour choisir
@@ -106,13 +124,11 @@ export async function planTeam(players, { squad, budget, transfers, weeks, chips
     const planned = [...chosen].find(([, x]) => x === c)?.[0] || null;
     let best = null;
     for (const week of planned ? [planned] : free(c)) {
-      const own = weekView(finalSquad, week).lineup;
-      const value = c.name === 'freehit' ? await freeHitGain(finalSquad, week) : c.name === 'bboost' ? total(own.bench) : c.name === '3xc' ? own.captain.next : null;
+      const mine = weekView(own.get(week), week).lineup;
+      const value = c.name === 'freehit' ? await freeHitGain(own.get(week), week) : c.name === 'bboost' ? total(mine.bench) : c.name === '3xc' ? mine.captain.next : null;
       if (!best || value > best.gain) best = { week, gain: value };
     }
     advice.push({ ...c, planned, best });
   }
-  // Les transferts attendent si la première semaine est un Free Hit ou vient avant le Wildcard
-  const wait = lasting[0] !== weeks[0] ? (wildcard === lasting[0] ? 'wildcard' : 'freehit') : null;
-  return { squad: finalSquad, views, gain, advice, wait, firstWeek: lasting[0], lasting };
+  return { views, advice, without };
 }

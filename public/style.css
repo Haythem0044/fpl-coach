@@ -147,6 +147,11 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .mine .edit select, .mine .edit input { max-width: 100%; }
 @media (max-width: 500px) { .edit > label, .edit .search { flex-basis: 100%; } .mine .edit > label { white-space: normal; } .mine .edit select, .mine .edit input { display: block; width: 100%; margin: 4px 0 0; } .edit .found { left: 0; right: auto; } }
 .edit > .help, .edit .chips { flex-basis: 100%; }
+.step { padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.step h3 { display: flex; justify-content: space-between; margin: 0 0 4px; }
+.step h3 small { color: var(--soft); font-weight: 400; }
+.step p { margin: 2px 0; }
+.step.now { border-top-color: var(--band); }
 .badge { position: absolute; top: 0; left: calc(50% + 22px); padding: 1px 6px; border-radius: 4px; background: var(--band); color: #101a3f; font-size: 13px; font-weight: 800; }
 .badge.new { background: #fff; color: var(--pitch); left: auto; right: calc(50% + 20px); }
 .doubt .shirt { opacity: .6; }

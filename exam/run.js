@@ -3,40 +3,12 @@
 //   npm run exam              saison 2025/26
 //   npm run exam 2026-27      saison en cours
 // Données : github.com/vaastav/Fantasy-Premier-League (téléchargées une fois dans exam/data)
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { reader } from './csv.js';
 import { projectAll } from '../public/js/projection.js';
 
 const season = process.argv[2] || '2025-26';
+const csv = reader(season);
 const FIRST_WEEK = 6; // avant, il n'y a pas assez de matchs pour prédire
-
-async function csv(name) {
-  const file = new URL(`data/${season}-${name.replace('/', '-')}`, import.meta.url);
-  if (!existsSync(file)) {
-    console.log(`Downloading ${season}/${name}`);
-    const res = await fetch(`https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data/${season}/${name}`);
-    if (!res.ok) throw new Error(`${name}: GitHub answered ${res.status}`);
-    mkdirSync(new URL('data/', import.meta.url), { recursive: true });
-    writeFileSync(file, await res.text());
-  }
-  const [head, ...rows] = parse(readFileSync(file, 'utf8'));
-  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]])));
-}
-
-function parse(text) {
-  const rows = [];
-  let row = [], cell = '', quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch !== '"') cell += ch;
-      else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = ''; }
-    else cell += ch;
-  }
-  return rows;
-}
 
 const [history, teams, fixtures] = [await csv('gws/merged_gw.csv'), await csv('teams.csv'), await csv('fixtures.csv')];
 const teamId = Object.fromEntries(teams.map((t) => [t.name, Number(t.id)]));

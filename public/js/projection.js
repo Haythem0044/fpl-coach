@@ -73,13 +73,21 @@ function playingTime(p, games) {
   return { start: s, share: m, any: Math.min(1, s + Math.max(0, m - s * 0.9) * 3) };
 }
 
+// Chance d'être disponible pour ce match. FPL la donne pour la prochaine journée seulement.
+export function availableFor(p, fixture, firstWeek) {
+  if (p.available === 1) return 1;
+  if (p.back && fixture.kickoff) return Date.parse(fixture.kickoff) >= p.back ? 0.8 : p.available; // un retour peut être retardé
+  if (!p.available) return 0;                                                                      // pas de date : on n'y compte pas
+  return 1 - (1 - p.available) / 2 ** Math.max(0, fixture.week - firstWeek);                       // petit problème : le risque baisse
+}
+
 // Détail des points attendus pour UN match
-export function projectFixture(p, fixture, { strength, averages }) {
+export function projectFixture(p, fixture, { strength, averages, firstWeek }) {
   const home = fixture.home === p.team;
   const us = strength.teams[p.team], them = strength.teams[home ? fixture.away : fixture.home];
   if (!us || !them) return null;
   const { start, share, any } = playingTime(p, us.games);
-  const sel = p.available;
+  const sel = availableFor(p, fixture, firstWeek);
   const minutes = share * sel;                                  // part d'un match de 90 minutes
   const rate = (k) => (p[k] * 90 + averages[p.pos][k] * PRIOR_MINUTES) / (p.minutes + PRIOR_MINUTES);
 
@@ -104,7 +112,7 @@ export function projectFixture(p, fixture, { strength, averages }) {
 
 // Points attendus sur plusieurs journées. Un match double compte deux fois, une journée sans match compte zéro.
 export function projectAll(players, teamIds, fixtures, weeks) {
-  const context = { strength: teamStrength(teamIds, fixtures), averages: positionAverages(players) };
+  const context = { strength: teamStrength(teamIds, fixtures), averages: positionAverages(players), firstWeek: weeks[0] };
   const next = fixtures.filter((f) => !f.finished && weeks.includes(f.week));
   return players.map((p) => {
     const games = next.filter((f) => f.home === p.team || f.away === p.team).map((f) => projectFixture(p, f, context)).filter(Boolean);

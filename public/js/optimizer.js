@@ -1,12 +1,12 @@
 // Trouve LA meilleure équipe possible, pas seulement une bonne.
 // On écrit les règles FPL comme des équations, et HiGHS (un solveur) trouve le maximum exact :
 //   x = 1 si le joueur est dans les 15, s = 1 s'il est titulaire, c = 1 s'il est capitaine.
-const SQUAD = { 1: 2, 2: 5, 3: 5, 4: 3 };                          // joueurs par poste dans les 15
-const LINEUP = { 1: [1, 1], 2: [3, 5], 3: [2, 5], 4: [1, 3] };     // minimum et maximum de titulaires
-const BENCH = 0.12;                                                // un remplaçant joue rarement : il compte peu
+export const SQUAD = { 1: 2, 2: 5, 3: 5, 4: 3 };                          // joueurs par poste dans les 15
+export const LINEUP = { 1: [1, 1], 2: [3, 5], 3: [2, 5], 4: [1, 3] };     // minimum et maximum de titulaires
+export const BENCH = 0.12;                                                // un remplaçant joue rarement : il compte peu
 
 let solver;
-const loadSolver = () => (solver ||= import('../solver/highs.mjs').then((m) => m.default({ locateFile: (f) => new URL(`../solver/${f}`, import.meta.url).href })));
+export const loadSolver = () => (solver ||= import('../solver/highs.mjs').then((m) => m.default({ locateFile: (f) => new URL(`../solver/${f}`, import.meta.url).href })));
 
 const sum = (list, term) => list.map(term).join(' + ') || '0';
 const round = (v) => Math.max(0, v).toFixed(4);
