@@ -8,6 +8,8 @@ const MODEL = process.env.LLM_MODEL || 'openai/gpt-oss-120b';
 
 const fn = (name, description, properties, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 const TOOLS = [
+  fn('get_my_team', "The user's squad: starters, bench, captain, money, free transfers, injuries, chips and the 5-week plan. Call it for any question about their team, captain, bench, transfers or chips. Not needed for other questions.", {}),
+  fn('get_screen', 'What the page shows now, when it is not the plan of the user\'s team (best squad, or teams built around picks).', {}),
   fn('find_players', 'Search and rank players. Use it for "best cheap midfielders", "who should I buy".', {
     position: { type: 'string', enum: ['GK', 'DEF', 'MID', 'FWD'] },
     club: { type: 'string', description: 'club name' },
@@ -40,7 +42,7 @@ const RULES = `You are the assistant inside FPL Coach, an app for Fantasy Premie
 - The plan shown is a proposal inside the app, for the user to copy in the official game. Never write that a transfer is confirmed or done.
 - After an approved change, say what to look at on the page.
 - Give a clear recommendation first, then the reason with one or two numbers. 2 to 6 short sentences, or a short list. No tables.
-- Read the app state with care: each player has a name, a position, a CLUB, a price and expected points. A club (Leeds, Spurs) is never a player, and a price is never points. Before saying that a player is on the bench or starts, check the two lists.
+- Read the team with care: each player has a name, a position, a CLUB, a price and expected points. A club (Leeds, Spurs) is never a player, and a price is never points. Before saying that a player is on the bench or starts, check the two lists.
 - Points are estimates. When two options are within 0.5 points, say that it is close.
 - You cannot change the team in the official game: the user does that before the deadline.
 - "danger" means expected goals plus assists.
@@ -87,7 +89,8 @@ export async function chat({ messages, state } = {}) {
       const again = await callGroq(key, { temperature: 0.2, max_tokens: 700, messages: [{ role: 'system', content: REWRITE }, { role: 'user', content }] });
       if (again.content) content = again.content; // si ça échoue, on garde la première version
     }
-    content = toTunisianLetters(content, data);
+    // Les noms des joueurs viennent des outils : ils ne doivent pas être modifiés
+    content = toTunisianLetters(content, [data, ...list.filter((m) => m.role === 'tool').map((m) => m.content)].join('\n'));
   }
   return { status: 200, body: { content, tool_calls: first.tool_calls, language } };
 }

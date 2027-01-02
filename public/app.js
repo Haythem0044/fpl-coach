@@ -553,13 +553,25 @@ function describeView() {
   return lines.join('\n');
 }
 
+// Envoyé avec chaque question : juste de quoi savoir quel outil appeler. L'équipe, l'IA la demande si elle en a besoin.
 function chatState() {
-  // Si l'équipe est déjà à l'écran, on ne la répète pas : le quota compte chaque mot
-  const own = !myTeam ? null : forecast().filter((p) => myTeam.squad.includes(p.id)).map((p) => (view?.mode === 'mine' ? p.name : brief(p))).join('; ');
+  const shown = !view || $('result').hidden ? 'nothing yet' : { mine: "the plan of the user's team", best: 'the best squad', build: 'the teams built around their picks' }[view.mode];
   return [`Next gameweek: ${league.next.week}, deadline ${$('deadline').textContent.split(': ').slice(1).join(': ')}.`,
-    own ? `User's current 15 players: ${own}. Chips already played: ${myTeam.used.map((u) => `${CHIPS[u.name]?.name || u.name} GW${u.week}`).join(', ') || 'none'}.`
-      : 'The user has not loaded a team yet. To plan it, they open My team and enter their team ID.',
-    describeView()].join('\n');
+    myTeam ? "The user's team is loaded: call get_my_team to read it." : 'The user has not loaded a team yet. To plan it, they open My team and enter their team ID.',
+    `On the page now: ${shown}.`].join('\n');
+}
+
+// Outil get_my_team : les 15 joueurs, l'argent, les transferts, les blessés, et le plan s'il est affiché
+function readMyTeam() {
+  if (!myTeam) throw new Error('No team loaded. The user must open My team and enter their team ID first.');
+  const own = forecast().filter((p) => myTeam.squad.includes(p.id));
+  const planned = view?.mode === 'mine' && !$('result').hidden;
+  const hurt = own.filter((p) => p.available < 1).map((p) => `${p.name}: ${p.news || `${Math.round(p.available * 100)}% chance to play`}`);
+  return [`Current 15 players: ${own.map(planned ? (p) => p.name : brief).join('; ')}.`,
+    `Money in the bank: ${money(myTeam.bank)}. Free transfers: ${$('transfers').value}.`,
+    `Injured or doubtful: ${hurt.join('; ') || 'nobody'}.`,
+    `Chips already played: ${myTeam.used.map((u) => `${CHIPS[u.name]?.name || u.name} GW${u.week}`).join(', ') || 'none'}.`,
+    ...(planned ? ['PLAN ON THE PAGE (suggested transfers included):', describeView()] : [])].join('\n');
 }
 
 // Lance un calcul comme si l'utilisateur avait cliqué, puis rend ce que la page affiche
@@ -676,7 +688,7 @@ async function start() {
       if (/^[1-5]$/.test(params.get('transfers') || '')) $('transfers').value = params.get('transfers');
       useTeam(linked);
     }
-    const coach = startChat({ tools: makeTools({ league, forecast, ...commands }), confirms, getState: chatState });
+    const coach = startChat({ tools: makeTools({ league, forecast, readMyTeam, describeView, ...commands }), confirms, getState: chatState });
     checkUrgent = () => coach.alerts(urgentThings());
     await compute();
     checkUrgent();

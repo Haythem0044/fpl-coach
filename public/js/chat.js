@@ -8,6 +8,8 @@ if (!['tn', 'es'].includes(language)) language = 'en';
 export const say = (en, tn, es) => ({ tn, es }[language] ?? en);
 
 const WAITING = {
+  get_my_team: ['Reading your team', 'Na9ra fi équiptek', 'Leyendo tu equipo'],
+  get_screen: ['Reading the page', 'Na9ra fel page', 'Leyendo la página'],
   find_players: ['Looking for players', 'Nlawwej 3la joueurs', 'Buscando jugadores'],
   player_details: ['Reading the player data', 'Na9ra fel data', 'Leyendo los datos'],
   matches: ['Checking the matches', 'Nchouf el matchs', 'Mirando los partidos'],
@@ -97,7 +99,10 @@ export function startChat({ tools, confirms, getState }) {
     let from = Math.max(0, history.length - 8);
     while (from < history.length && history[from].role !== 'user') from++;
     if (from === history.length) from = history.findLastIndex((m) => m.role === 'user');
-    return history.slice(from);
+    // L'équipe a pu changer depuis une ancienne question : on ne garde pas sa vieille copie (et elle coûte cher)
+    const last = history.findLastIndex((m) => m.role === 'user');
+    const old = new Set(history.slice(0, last).flatMap((m) => m.tool_calls || []).filter((c) => ['get_my_team', 'get_screen'].includes(c.function.name)).map((c) => c.id));
+    return history.slice(from).map((m) => (m.role === 'tool' && old.has(m.tool_call_id) ? { ...m, content: 'old copy removed: call the tool again if you need it' } : m));
   }
 
   // Les textes fixes de la fenêtre suivent la langue

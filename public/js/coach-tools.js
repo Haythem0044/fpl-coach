@@ -43,6 +43,8 @@ export function makeTools(app) {
   };
 
   return {
+    get_my_team: () => app.readMyTeam(),
+    get_screen: () => app.describeView(),
     find_players({ position, club: clubName, max_price, sort = 'five_weeks' }) {
       const team = clubName ? findClub(clubName, league.teams) : null;
       if (clubName && !team) return { error: `No Premier League club called ${clubName}.` };
